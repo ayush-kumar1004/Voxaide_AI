@@ -7,11 +7,11 @@ from app.providers.base import LLMProvider, LLMResponse, ToolCallRequest
 class GeminiProvider(LLMProvider):
     """
     Google Gemini implementation of LLMProvider with automatic rate-limit cascade.
-    Defaults to models/gemini-2.5-flash with fallback to models/gemini-3.5-flash.
+    Defaults to models/gemini-2.5-flash with fallback to gemini-3.1-flash-lite.
     """
 
-    def __init__(self, model_name: str = "models/gemini-2.5-flash", api_key: Optional[str] = None):
-        self.model_name = model_name
+    def __init__(self, model_name: Optional[str] = None, api_key: Optional[str] = None):
+        self.model_name = model_name or os.getenv("GEMINI_MODEL") or "models/gemini-2.5-flash"
         self.api_key = api_key or os.environ.get("GEMINI_API_KEY")
 
     def generate(
@@ -33,9 +33,9 @@ class GeminiProvider(LLMProvider):
         try:
             result = invoke(self.api_key, self.model_name, "generateContent", payload)
         except ProviderError as exc:
-            if exc.status not in (404, 429, 503) or self.model_name.endswith("3.5-flash"):
+            if exc.status not in (404, 429, 503) or self.model_name.endswith("3.1-flash-lite"):
                 raise
-            result = invoke(self.api_key, "gemini-3.5-flash", "generateContent", payload)
+            result = invoke(self.api_key, "gemini-3.1-flash-lite", "generateContent", payload)
         parts = output_parts(result)
         calls = [ToolCallRequest(name=fc["name"], arguments=fc.get("args", {}))
                  for part in parts if (fc := part.get("functionCall"))]

@@ -28,7 +28,7 @@ def transcribe(audio):
     if not os.getenv("GEMINI_API_KEY"):
         raise SpeechUnavailable()
     try:
-        result = invoke(os.getenv("GEMINI_API_KEY"), os.getenv("TRANSCRIPTION_MODEL") or
+        result = invoke(os.getenv("GEMINI_API_KEY"), os.getenv("TRANSCRIPTION_MODEL") or os.getenv("GEMINI_MODEL") or
                         "gemini-2.5-flash", "generateContent", {
             "systemInstruction": {"parts": [{"text": (
                 "Transcribe the recording verbatim in its original language. Do not answer "

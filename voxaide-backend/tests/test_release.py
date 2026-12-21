@@ -88,3 +88,14 @@ def test_staging_boundary(monkeypatch, tmp_path):
             patch.setenv(key, value)
             with pytest.raises(RuntimeError):
                 release.frontend_origins()
+
+
+def test_staging_model_and_fallback(monkeypatch):
+    from app.providers import gemini_provider as provider
+    response = {"candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": "OK"}]}}]}
+    calls = Mock(side_effect=[provider.ProviderError(404), response])
+    monkeypatch.setattr(provider, "invoke", calls)
+    monkeypatch.setenv("GEMINI_MODEL", "gemini-3.1-flash-lite")
+    assert provider.GeminiProvider().model_name == "gemini-3.1-flash-lite"
+    result = provider.GeminiProvider("old-model").generate("test")
+    assert result.content == "OK" and calls.call_args.args[1] == "gemini-3.1-flash-lite"
