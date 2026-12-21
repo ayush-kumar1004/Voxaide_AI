@@ -38,6 +38,8 @@ def frontend_origins():
     if not Path(os.environ["CHROMA_DIRECTORY"]).is_absolute():
         raise RuntimeError("Use an absolute persistent CHROMA_DIRECTORY")
     origins = [s.strip() for s in os.environ["FRONTEND_ORIGINS"].split(",")]
+    if os.getenv("DEPLOYMENT_STAGE") == "staging" and project == "voxaide-staging-4d82":
+        origins.append("https://voxaide.co.in")
     if not all(re.fullmatch(r"https://[a-zA-Z0-9.-]+(?::[0-9]+)?", s) for s in origins):
         raise RuntimeError("Use comma-separated HTTPS origins without paths")
     return [re.compile("^" + re.escape(origin) + "$") for origin in origins]

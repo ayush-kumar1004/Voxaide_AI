@@ -102,3 +102,18 @@ def test_staging_model_and_fallback(monkeypatch):
     assert provider.GeminiProvider().model_name == "gemini-3.1-flash-lite"
     result = provider_generate(provider.GeminiProvider("old-model"), "test")
     assert result.content == "OK" and calls.call_args.args[1] == "gemini-3.1-flash-lite"
+
+
+def test_custom_domain_cors(monkeypatch, tmp_path):
+    for key in ("GOOGLE_APPLICATION_CREDENTIALS", "FIRESTORE_EMULATOR_HOST", "FIREBASE_AUTH_EMULATOR_HOST"):
+        monkeypatch.delenv(key, raising=False)
+    for key, value in dict(DEPLOYMENT_STAGE="staging", APP_ENV="production", STAGING_PROJECT_ID="voxaide-staging-4d82",
+                           GOOGLE_APPLICATION_CREDENTIALS_JSON='{"project_id":"voxaide-staging-4d82"}',
+                           FRONTEND_ORIGINS="https://voxaide-staging-4d82.web.app", GEMINI_API_KEY="fixture",
+                           AUDIO_LINK_SECRET="a"*32, CHROMA_DIRECTORY=str(tmp_path)).items():
+        monkeypatch.setenv(key, value)
+    client = create_app().test_client()
+    for origin in ("https://voxaide.co.in", "https://voxaide-staging-4d82.web.app"):
+        assert client.get("/health", headers={"Origin": origin}).headers["Access-Control-Allow-Origin"] == origin
+    for origin in ("http://voxaide.co.in", "https://voxaide.co.in.example.org", "https://boxaid.co.in"):
+        assert "Access-Control-Allow-Origin" not in client.get("/health", headers={"Origin": origin}).headers
