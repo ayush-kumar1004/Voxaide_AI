@@ -2,6 +2,9 @@ from unittest.mock import Mock
 import pytest
 from app import app, create_app
 from app.core import release
+from app.providers.gemini_provider import GeminiProvider
+
+provider_generate = GeminiProvider.generate
 
 
 def test_readiness(monkeypatch):
@@ -97,5 +100,5 @@ def test_staging_model_and_fallback(monkeypatch):
     monkeypatch.setattr(provider, "invoke", calls)
     monkeypatch.setenv("GEMINI_MODEL", "gemini-3.1-flash-lite")
     assert provider.GeminiProvider().model_name == "gemini-3.1-flash-lite"
-    result = provider.GeminiProvider("old-model").generate("test")
+    result = provider_generate(provider.GeminiProvider("old-model"), "test")
     assert result.content == "OK" and calls.call_args.args[1] == "gemini-3.1-flash-lite"
