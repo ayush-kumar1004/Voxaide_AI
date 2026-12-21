@@ -55,3 +55,5 @@ voxaide-backend/.venv/
 *.tar.gz
 _to_delete/
 Claude outputs/
+
+.firebase/hosting.*.cache

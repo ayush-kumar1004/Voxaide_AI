@@ -107,8 +107,11 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
     (data / "server.key").write_bytes(key.private_bytes(
         serialization.Encoding.PEM, serialization.PrivateFormat.TraditionalOpenSSL, serialization.NoEncryption()))
     (data / "server.key").chmod(0o600)
-    run(pgbin / "pg_ctl", "-D", data, "-l", root / "pg.log", "-o",
-        f"-h 127.0.0.1 -p {port} -c ssl=on", "-w", "start")
+    # Debian packages default to a system socket directory owned by postgres.
+    options = f"-h 127.0.0.1 -p {port} -c ssl=on"
+    if os.name != "nt":
+        options += f" -k '{root}'"
+    run(pgbin / "pg_ctl", "-D", data, "-l", root / "pg.log", "-o", options, "-w", "start")
     try:
         run_test(root, port, password)
     finally:

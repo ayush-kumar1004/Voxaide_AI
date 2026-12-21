@@ -1,6 +1,6 @@
 import os
 from typing import List, Dict, Any, Optional
-import chromadb
+from threading import Lock
 from app.providers.base import VectorStore, EmbeddingProvider
 from app.providers.embedding_provider import GeminiEmbeddingProvider
 from app.core.logging import logger
@@ -20,16 +20,26 @@ class ChromaVectorStore(VectorStore):
         self.persist_directory = persist_directory or os.getenv("CHROMA_DIRECTORY") or os.path.join(base_dir, "data", "chroma")
         os.makedirs(self.persist_directory, exist_ok=True)
 
-        self.client = chromadb.PersistentClient(
-            path=self.persist_directory,
-            settings=chromadb.config.Settings(anonymized_telemetry=False)
-        )
         self.embedding_provider = embedding_provider or GeminiEmbeddingProvider()
         self.collection_name = collection_name
-        self.collection = self.client.get_or_create_collection(
-            name=self.collection_name,
-            metadata={"description": "Multi-tenant company knowledge base"}
-        )
+        self._collection = None
+        self._open_lock = Lock()
+
+    @property
+    def collection(self):
+        # The embedded Rust runtime must start in the worker, after Gunicorn forks.
+        with self._open_lock:
+            if self._collection is None:
+                import chromadb
+                self.client = chromadb.PersistentClient(
+                    path=self.persist_directory,
+                    settings=chromadb.config.Settings(anonymized_telemetry=False)
+                )
+                self._collection = self.client.get_or_create_collection(
+                    name=self.collection_name,
+                    metadata={"description": "Multi-tenant company knowledge base"}
+                )
+            return self._collection
 
     def add_documents(self, company_id: str, documents: List[Dict[str, Any]]):
         """

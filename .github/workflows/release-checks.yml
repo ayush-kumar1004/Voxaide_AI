@@ -31,8 +31,14 @@ jobs:
       - name: Verify production entry point with isolated storage
         working-directory: voxaide-backend
         run: APP_ENV=testing CHROMA_DIRECTORY="$RUNNER_TEMP/chroma" gunicorn --check-config app:app
-      - name: Verify rules, transactions and local PostgreSQL
+      - name: Install Firebase CLI and locate database binaries
         run: |
-          export PG_BIN="$(pg_config --bindir)"
-          test -x "$PG_BIN/initdb"
-          npx --yes firebase-tools@14.11.2 emulators:exec --only firestore --project demo-voxaide "node tests/firestore.mjs && python tests/workspace_emulator.py && python tests/postgres_integration.py"
+          npm install --global firebase-tools@14.11.2
+          if ! test -x "$(pg_config --bindir)/initdb"; then
+            sudo apt-get update && sudo apt-get install -y postgresql
+          fi
+          echo "PG_BIN=$(pg_config --bindir)" >> "$GITHUB_ENV"
+      - name: Verify Firestore isolation and calendar transactions
+        run: firebase emulators:exec --only firestore --project demo-voxaide "node tests/firestore.mjs && python tests/workspace_emulator.py"
+      - name: Verify PostgreSQL over TLS
+        run: firebase emulators:exec --only firestore --project demo-voxaide "python tests/postgres_integration.py"
