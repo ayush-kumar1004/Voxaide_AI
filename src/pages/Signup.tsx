@@ -6,8 +6,8 @@ import { Card } from "@/components/ui/card";
 import { Eye, EyeOff, Mail, Lock, User, Building, Zap, Mic, Check } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { getAuth, createUserWithEmailAndPassword } from "firebase/auth";
-import { doc, setDoc } from "firebase/firestore";
-import { db } from "@/firebase"; // make sure path is correct
+import { getFirestore, doc, setDoc } from "firebase/firestore";
+import { app } from "@/firebase"; // make sure path is correct
 
 const Signup = () => {
   const [showPassword, setShowPassword] = useState(false);
@@ -56,28 +56,27 @@ try {
   const userData = {
     firstName: formData.firstName,
     lastName: formData.lastName,
-    email: formData.email,
+    email: user.email,
     company: formData.company,
     verified: false,
     accountType: formData.company ? "business" : "personal",
     joinDate: new Date().toISOString()
   };
 
-  await setDoc(doc(db, "users", user.uid), userData);
+  await setDoc(doc(getFirestore(app), "users", user.uid), userData);
 
   toast({
     title: "Welcome to Voxaide!",
     description: "Your account has been created successfully."
   });
 
-  localStorage.setItem("user", JSON.stringify({ ...userData, isLoggedIn: true }));
 
   navigate("/", { replace: true });
-} catch (error: any) {
+} catch (error) {
   console.error("Signup error:", error);
   toast({
     title: "Signup Failed",
-    description: error.message || "Something went wrong.",
+    description: (error instanceof Error ? error.message : "") || "Something went wrong.",
     variant: "destructive"
   });
 } finally {

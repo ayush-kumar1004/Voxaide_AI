@@ -10,9 +10,8 @@ def client():
 
 def test_list_agents_for_company(client):
     res = client.get("/api/agent/companies/demo_company/agents", headers={
-        "Authorization": "Bearer dev_token_demo_company",
         "X-Company-ID": "demo_company",
-        "X-Test-User-Id": "user_demo_company"
+        "Authorization": "Bearer fixture:" + "user_demo_company"
     })
     assert res.status_code == 200
     data = res.get_json()
@@ -23,9 +22,8 @@ def test_list_agents_for_company(client):
 
 def test_create_and_delete_agent(client):
     headers = {
-        "Authorization": "Bearer dev_token_demo_company",
         "X-Company-ID": "demo_company",
-        "X-Test-User-Id": "user_demo_company"
+        "Authorization": "Bearer fixture:" + "user_demo_company"
     }
     # 1. Create
     create_res = client.post("/api/agent/companies/demo_company/agents", headers=headers, json={

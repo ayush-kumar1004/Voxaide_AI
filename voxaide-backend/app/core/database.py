@@ -7,11 +7,10 @@ _firestore_client = None
 def get_firestore_client():
     """Returns the initialized Firebase Firestore client if available."""
     global _firestore_client
-    if _firestore_client is not None:
-        return _firestore_client
-
     if os.environ.get("APP_ENV") == "testing":
         return None
+    if _firestore_client is not None:
+        return _firestore_client
 
     try:
         from firebase_admin import firestore

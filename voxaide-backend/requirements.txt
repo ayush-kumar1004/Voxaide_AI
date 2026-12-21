@@ -1,7 +1,7 @@
 # --- Web framework ---
 Flask>=3.0,<4.0
-flask-cors>=4.0,<5.0
-gunicorn>=21.2,<23.0
+flask-cors>=6,<7
+gunicorn>=23,<27
 
 # --- Config & utils ---
 python-dotenv>=1.0,<2.0
@@ -14,12 +14,11 @@ bcrypt>=4.0,<5.0
 # --- Google / Firebase / Gemini ---
 firebase-admin>=6.0,<7.0
 google-cloud-firestore>=2.16,<3.0
-google-generativeai>=0.8,<1.0
 
 # --- RAG / Vector store ---
 numpy>=1.24.0,<2.0.0
-chromadb>=0.5,<0.6
-onnxruntime>=1.14,<1.18
+chromadb==1.5.9
+onnxruntime>=1.18,<2
 
 # --- Text-to-Speech (fallback & zero-cost neural) ---
 gtts>=2.5,<3.0
@@ -28,5 +27,11 @@ edge-tts>=7.0.0
 # --- Database Connectors ---
 psycopg2-binary>=2.9.9
 
-# NOTE: Twilio voice uses TwiML webhooks generated via xml.etree (stdlib),
-# so no `twilio` SDK package is required for the inbound call gateway.
+twilio>=9,<10
+pypdf>=5
+python-docx>=1.1
+cryptography>=43
+tzdata>=2024.1
+flask-sock>=0.7,<1
+av>=14,<18
+audioop-lts>=0.2; python_version >= "3.13"

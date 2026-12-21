@@ -1,0 +1,34 @@
+# Apply only to a separate staging service. Starter and disk are billable.
+services:
+  - type: web
+    name: voxaide-staging-api
+    runtime: python
+    rootDir: voxaide-backend
+    plan: starter
+    autoDeployTrigger: "off"
+    buildCommand: python -m pip install -r requirements.lock && python -m pip check
+    startCommand: gunicorn app:app --bind 0.0.0.0:$PORT --workers 1 --threads 8 --timeout 120
+    healthCheckPath: /ready
+    disk:
+      name: staging-index
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: DEPLOYMENT_STAGE
+        value: staging
+      - key: CHROMA_DIRECTORY
+        value: /var/data/chroma
+      - key: AUDIO_LINK_SECRET
+        generateValue: true
+      - key: WIDGET_SESSION_SECRET
+        generateValue: true
+      - key: STAGING_PROJECT_ID
+        sync: false
+      - key: GOOGLE_APPLICATION_CREDENTIALS_JSON
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: FRONTEND_ORIGINS
+        sync: false

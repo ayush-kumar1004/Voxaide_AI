@@ -1,143 +1,133 @@
+"""Structured lookups against explicitly approved, tenant-specific PostgreSQL views."""
+import json
+import os
 import re
-from typing import Dict, Any, List, Optional
-import psycopg2
-from psycopg2.extras import RealDictCursor
-from app.core.logging import logger
 
-DANGEROUS_SQL_PATTERN = re.compile(
-    r"\b(INSERT|UPDATE|DELETE|DROP|ALTER|TRUNCATE|GRANT|REVOKE|EXEC|EXECUTE|CREATE)\b",
-    re.IGNORECASE
-)
+import psycopg2
+from psycopg2 import sql
+from cryptography.fernet import Fernet, InvalidToken
+
+from app.core.database import get_firestore_client
+
+
+def _policy(cid):
+    try:
+        spec = json.loads(os.getenv("POSTGRES_ACCESS_JSON") or "{}")[cid]
+        if not isinstance(spec["views"], dict) or not spec["views"]:
+            raise ValueError()
+        return spec
+    except (KeyError, ValueError, TypeError):
+        raise ValueError("No PostgreSQL access policy configured for this company.") from None
+
+
+def _vault():
+    try:
+        return Fernet(os.environ["POSTGRES_ENCRYPTION_KEY"].encode())
+    except (KeyError, ValueError):
+        raise ValueError("Connector encryption is not configured.") from None
+
+
+def _document(cid):
+    db = get_firestore_client()
+    if not db:
+        raise ValueError("Connector storage unavailable.")
+    return db.collection("companies").document(cid).collection("connectors").document("postgres")
+
+
+def _identifier(value):
+    return isinstance(value, str) and re.fullmatch("[a-zA-Z_][a-zA-Z0-9_]{0,62}", value)
+
 
 class PostgresConnectorService:
-    """
-    Secure, read-only PostgreSQL database connector service.
-    Allows AI agents to inspect schemas and execute safe SELECT queries.
-    """
+    def _connect(self, cid, params):
+        policy = _policy(cid)
+        if (not isinstance(params, dict) or params.get("connection_string")
+                or not all(str(params.get(k, "")) == str(policy.get(k)) for k in ("host", "port", "dbname", "user"))
+                or not isinstance(params.get("password"), str) or not params["password"]):
+            raise ValueError("Use the approved company endpoint and database role.")
+        options = dict(host=policy["host"], port=int(policy["port"]), dbname=policy["dbname"],
+                       user=policy["user"], password=params["password"], sslmode="verify-full",
+                       connect_timeout=5, options="-c default_transaction_read_only=on -c statement_timeout=3000 -c search_path=pg_catalog")
+        if os.getenv("POSTGRES_SSLROOTCERT"):
+            options["sslrootcert"] = os.environ["POSTGRES_SSLROOTCERT"]
+        return psycopg2.connect(**options)
 
-    @staticmethod
-    def parse_conn_params(params: Dict[str, Any]) -> Dict[str, Any]:
-        """Extracts standard psycopg2 connection parameters."""
-        conn_str = params.get("connection_string", "").strip()
-        if conn_str and conn_str.startswith("postgres"):
-            return {"dsn": conn_str, "connect_timeout": 5}
-
-        return {
-            "host": params.get("host", "localhost"),
-            "port": int(params.get("port", 5432)),
-            "dbname": params.get("dbname") or params.get("database", "postgres"),
-            "user": params.get("user") or params.get("username", "postgres"),
-            "password": params.get("password", ""),
-            "sslmode": params.get("sslmode", "prefer"),
-            "connect_timeout": 5
-        }
-
-    def test_connection(self, params: Dict[str, Any]) -> Dict[str, Any]:
-        """Tests connectivity and returns visible public tables."""
-        conn_args = self.parse_conn_params(params)
-        conn = None
+    def inspect(self, cid, params):
+        policy = _policy(cid)
+        conn = self._connect(cid, params)
         try:
-            conn = psycopg2.connect(**conn_args)
             with conn.cursor() as cur:
-                cur.execute("SET statement_timeout = '4000';")
-                cur.execute("""
-                    SELECT table_name 
-                    FROM information_schema.tables 
-                    WHERE table_schema = 'public' 
-                      AND table_type = 'BASE TABLE'
-                    ORDER BY table_name;
-                """)
-                tables = [row[0] for row in cur.fetchall()]
-
-            return {
-                "success": True,
-                "message": f"Successfully connected to PostgreSQL! Found {len(tables)} table(s).",
-                "tables": tables
-            }
-        except Exception as e:
-            logger.warning("Postgres connection test failed", error=str(e))
-            return {
-                "success": False,
-                "error": f"Connection failed: {str(e)}"
-            }
+                cur.execute("""SELECT rolsuper OR rolcreaterole OR rolcreatedb OR rolbypassrls OR rolreplication
+                               FROM pg_roles WHERE rolname = current_user""")
+                if cur.fetchone()[0]:
+                    raise ValueError("Use a dedicated restricted PostgreSQL role.")
+                cur.execute("""SELECT table_name, column_name FROM information_schema.columns
+                               WHERE table_schema = 'public' AND table_name IN
+                               (SELECT table_name FROM information_schema.views WHERE table_schema = 'public')""")
+                visible = set(cur.fetchall())
+                return {name: fields for name, fields in policy["views"].items()
+                        if _identifier(name) and isinstance(fields, list) and fields and
+                        all(_identifier(col) and (name, col) in visible for col in fields)}
         finally:
-            if conn:
-                conn.close()
+            conn.close()
 
-    def get_table_schemas(self, params: Dict[str, Any], allowed_tables: Optional[List[str]] = None) -> Dict[str, Any]:
-        """Returns column names and types for the specified tables."""
-        conn_args = self.parse_conn_params(params)
-        conn = None
-        schemas = {}
+    def save(self, cid, params):
+        selected = params.get("allowed_tables")
+        if not isinstance(selected, list) or not selected or not all(_identifier(n) for n in selected):
+            raise ValueError("Select at least one approved view.")
+        vault = _vault()
+        available = self.inspect(cid, params)
+        if not set(selected) <= available.keys():
+            raise ValueError("Selected views are not approved or visible.")
+        data = {k: params[k] for k in ("host", "port", "dbname", "user")}
+        data.update(company_id=cid, allowed_tables=sorted(set(selected)), sslmode="verify-full",
+                    schemas={k: available[k] for k in selected})
+        # Bind credentials to the company and endpoint inside the encrypted payload.
+        sealed = vault.encrypt(json.dumps(dict(data, password=params["password"])).encode()).decode()
+        _document(cid).set({"sealed": sealed})
+        return data
+
+    def load(self, cid, *, credentials=False):
+        doc = _document(cid).get().to_dict()
+        if not doc:
+            return None
         try:
-            conn = psycopg2.connect(**conn_args)
-            with conn.cursor(cursor_factory=RealDictCursor) as cur:
-                cur.execute("SET statement_timeout = '4000';")
-                query = """
-                    SELECT table_name, column_name, data_type 
-                    FROM information_schema.columns 
-                    WHERE table_schema = 'public'
-                """
-                if allowed_tables:
-                    cur.execute(query + " AND table_name = ANY(%s) ORDER BY table_name, ordinal_position;", (allowed_tables,))
-                else:
-                    cur.execute(query + " ORDER BY table_name, ordinal_position;")
+            data = json.loads(_vault().decrypt(doc["sealed"].encode()))
+        except (InvalidToken, KeyError, AttributeError):
+            raise ValueError("Reconfigure this connector with the current encryption key.") from None
+        if data["company_id"] != cid:
+            raise ValueError("Invalid connector.")
+        policy = _policy(cid)
+        data["schemas"] = {k: v for k, v in data["schemas"].items() if policy["views"].get(k) == v}
+        data["allowed_tables"] = list(data["schemas"])
+        if not credentials:
+            del data["password"]
+        return data
 
-                for row in cur.fetchall():
-                    tbl = row["table_name"]
-                    if tbl not in schemas:
-                        schemas[tbl] = []
-                    schemas[tbl].append(f"{row['column_name']} ({row['data_type']})")
-
-            return {"success": True, "schemas": schemas}
-        except Exception as e:
-            logger.warning("Failed to fetch Postgres schema", error=str(e))
-            return {"success": False, "error": str(e), "schemas": {}}
-        finally:
-            if conn:
-                conn.close()
-
-    def execute_safe_query(self, params: Dict[str, Any], sql: str, allowed_tables: Optional[List[str]] = None) -> Dict[str, Any]:
-        """
-        Executes a strictly read-only SQL query with timeout and row limit constraints.
-        """
-        clean_sql = sql.strip().rstrip(";")
-
-        # Security check 1: Must start with SELECT or WITH
-        if not (clean_sql.upper().startswith("SELECT") or clean_sql.upper().startswith("WITH")):
-            return {"success": False, "error": "Security violation: Only read-only SELECT queries are allowed."}
-
-        # Security check 2: No destructive keywords
-        if DANGEROUS_SQL_PATTERN.search(clean_sql):
-            return {"success": False, "error": "Security violation: Query contains forbidden modification keywords."}
-
-        # Security check 3: Append LIMIT 25 if not already present
-        if "LIMIT" not in clean_sql.upper():
-            clean_sql += " LIMIT 25"
-
-        conn_args = self.parse_conn_params(params)
-        conn = None
+    def lookup(self, cid, view, column, value):
+        data = self.load(cid, credentials=True)
+        if (not data or not _identifier(view) or not _identifier(column)
+                or column not in data["schemas"].get(view, [])
+                or not isinstance(value, str) or not 1 <= len(value) <= 128):
+            raise ValueError("Only configured view and column lookups are available.")
+        fields = data["schemas"][view]
+        query = sql.SQL("SELECT {} FROM {} WHERE {} = %s LIMIT 6").format(
+            sql.SQL(", ").join(map(sql.Identifier, fields)), sql.Identifier("public", view),
+            sql.Identifier(column))
+        conn = self._connect(cid, data)
         try:
-            conn = psycopg2.connect(**conn_args)
-            conn.set_session(readonly=True, autocommit=True)
-            with conn.cursor(cursor_factory=RealDictCursor) as cur:
-                cur.execute("SET statement_timeout = '3000';") # 3s timeout
-                cur.execute(clean_sql)
+            with conn.cursor() as cur:
+                cur.execute(query, (value,))
                 rows = cur.fetchall()
-
-            # Convert rows to serializable dicts
-            result_rows = [dict(r) for r in rows]
-            return {
-                "success": True,
-                "row_count": len(result_rows),
-                "data": result_rows
-            }
-        except Exception as e:
-            logger.warning("Safe query execution failed", sql=clean_sql, error=str(e))
-            return {"success": False, "error": f"Database query error: {str(e)}"}
+                if len(rows) > 5:
+                    raise ValueError("Use a more specific identifier.")
+                return [{k: str(v)[:250] if v is not None else None for k, v in zip(fields, row)}
+                        for row in rows]
         finally:
-            if conn:
-                conn.close()
+            conn.close()
 
-# Global postgres connector instance
+    def execute_safe_query(self, *args, **kwargs):
+        return {"success": False, "error": "Security violation: raw SQL is disabled."}
+
+
 postgres_service = PostgresConnectorService()

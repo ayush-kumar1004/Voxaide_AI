@@ -1,3 +1,4 @@
+import { auth } from "@/firebase";
 import { useState } from "react";
 import Navigation from "@/components/Navigation";
 import { Button } from "@/components/ui/button";
@@ -61,7 +62,7 @@ const Pricing = () => {
         "Unlimited Autonomous AI Agents",
         "10,000 Included Voice Minutes/mo",
         "Custom Voice Cloning (ElevenLabs / PlayHT)",
-        "Multiple PostgreSQL Database Connectors",
+        "PostgreSQL view lookups",
         "Custom CRM & Webhook Automation",
         "Dedicated Account Manager",
         "Custom SLA & HIPAA/SOC-2 Compliance",
@@ -75,17 +76,14 @@ const Pricing = () => {
   const handleSubscribe = async (plan: typeof plans[0]) => {
     setIsProcessing(plan.id);
 
-    // Retrieve user if logged in
-    let userEmail = "client@company.com";
-    let userName = "Enterprise Client";
-    const userStr = localStorage.getItem("user");
-    if (userStr) {
-      try {
-        const u = JSON.parse(userStr);
-        if (u.email) userEmail = u.email;
-        if (u.firstName) userName = `${u.firstName} ${u.lastName || ""}`.trim();
-      } catch (e) {}
+    await auth.authStateReady();
+    if (!auth.currentUser) {
+      setIsProcessing(null);
+      navigate("/login");
+      return;
     }
+    const userName = auth.currentUser.displayName || "";
+    const userEmail = auth.currentUser.email || "";
 
     const price = currency === "INR" ? plan.inrPrice : plan.usdPrice;
 
@@ -114,8 +112,8 @@ const Pricing = () => {
       onFailure: (err) => {
         setIsProcessing(null);
         toast({
-          title: "Payment Cancelled",
-          description: "Payment was not completed. You can try again anytime.",
+          title: "Payment not confirmed",
+          description: "Check your subscription and payment status before trying again.",
           variant: "destructive"
         });
       }
@@ -265,7 +263,7 @@ const Pricing = () => {
                 Is my PostgreSQL database safe with VoxAide?
               </h3>
               <p className="text-sm text-muted-foreground leading-relaxed">
-                Yes. All database connections are strictly restricted to read-only transactions (<code className="text-xs bg-muted px-1.5 py-0.5 rounded">SET TRANSACTION READ ONLY</code>) with a 3-second query timeout and row limits. The AI can only look up relevant records (e.g. order tracking, availability) and can never modify, insert, or delete your data.
+                Owners and admins can look up exact identifiers in approved views. The connector uses TLS, read-only transactions, a three-second query timeout and a five-row result limit. Configure a separate database role that can read only the approved views.
               </p>
             </div>
 

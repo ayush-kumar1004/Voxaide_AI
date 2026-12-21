@@ -19,6 +19,7 @@ class Conversation(BaseModel):
     company_id: str
     user_id: Optional[str] = None
     channel: str = "web_text"  # web_text, web_voice, phone
+    pending: Optional[Dict[str, Any]] = None
     status: str = "active"  # active, completed, escalated
     started_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     updated_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())

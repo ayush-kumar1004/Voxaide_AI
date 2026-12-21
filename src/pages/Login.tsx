@@ -6,8 +6,7 @@ import { Card } from "@/components/ui/card";
 import { Eye, EyeOff, Mail, Lock, Zap, Mic } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { signInWithPopup, signInWithEmailAndPassword, sendPasswordResetEmail } from "firebase/auth";
-import { doc, getDoc } from "firebase/firestore";
-import { auth, googleProvider, githubProvider, db } from "@/firebase"; // Adjust the path if needed
+import { auth, googleProvider, githubProvider } from "@/firebase"; // Adjust the path if needed
 
 
 const Login = () => {
@@ -26,38 +25,8 @@ const Login = () => {
 
     try {
       // ✅ Sign in with Firebase SDK directly
-      const userCredential = await signInWithEmailAndPassword(auth, formData.email, formData.password);
-      const firebaseUser = userCredential.user;
+      await signInWithEmailAndPassword(auth, formData.email, formData.password);
 
-      // ✅ Fetch user details from Firestore
-      const userDocRef = doc(db, "users", firebaseUser.uid);
-      const userDocSnap = await getDoc(userDocRef);
-
-      let userData = {
-        email: firebaseUser.email,
-        firstName: "",
-        lastName: "",
-        company: "",
-        accountType: "personal",
-        isLoggedIn: true
-      };
-
-      if (userDocSnap.exists()) {
-        const data = userDocSnap.data();
-        userData = {
-          email: data.email || firebaseUser.email,
-          firstName: data.firstName || "",
-          lastName: data.lastName || "",
-          company: data.company || "",
-          accountType: data.accountType || "personal",
-          isLoggedIn: true
-        };
-      }
-
-      // ✅ Save user info in localStorage
-      localStorage.setItem('user', JSON.stringify(userData));
-
-      // ✅ Show toast
       toast({
         title: "Welcome back!",
         description: "Successfully logged into your Voxaide dashboard."
@@ -66,11 +35,11 @@ const Login = () => {
       // ✅ Redirect to dashboard
       navigate("/dashboard", { replace: true });
 
-    } catch (error: any) {
+    } catch (error) {
       console.error("Login error:", error);
       toast({
         title: "Login Failed",
-        description: error.message || "Something went wrong.",
+        description: (error instanceof Error ? error.message : "") || "Something went wrong.",
         variant: "destructive"
       });
     } finally {
@@ -101,10 +70,10 @@ const Login = () => {
         title: "Password Reset Sent",
         description: `Instructions have been sent to ${formData.email}. Check your inbox.`
       });
-    } catch (err: any) {
+    } catch (err) {
       toast({
         title: "Reset Failed",
-        description: err.message || "Could not send reset email.",
+        description: (err instanceof Error ? err.message : "") || "Could not send reset email.",
         variant: "destructive"
       });
     }
@@ -114,12 +83,6 @@ const Login = () => {
     const result = await signInWithPopup(auth, googleProvider);
     const user = result.user;
 
-    localStorage.setItem("user", JSON.stringify({
-      email: user.email,
-      name: user.displayName,
-      photo: user.photoURL,
-      isLoggedIn: true
-    }));
 
     toast({
       title: "Login Successful",
@@ -127,10 +90,10 @@ const Login = () => {
     });
 
     navigate("/dashboard");
-  } catch (error: any) {
+  } catch (error) {
     toast({
       title: "Google Login Failed",
-      description: error.message,
+      description: (error instanceof Error ? error.message : ""),
       variant: "destructive"
     });
   }
@@ -141,12 +104,6 @@ const handleGitHubLogin = async () => {
     const result = await signInWithPopup(auth, githubProvider);
     const user = result.user;
 
-    localStorage.setItem("user", JSON.stringify({
-      email: user.email,
-      name: user.displayName,
-      photo: user.photoURL,
-      isLoggedIn: true
-    }));
 
     toast({
       title: "Login Successful",
@@ -154,10 +111,10 @@ const handleGitHubLogin = async () => {
     });
 
     navigate("/dashboard");
-  } catch (error: any) {
+  } catch (error) {
     toast({
       title: "GitHub Login Failed",
-      description: error.message,
+      description: (error instanceof Error ? error.message : ""),
       variant: "destructive"
     });
   }

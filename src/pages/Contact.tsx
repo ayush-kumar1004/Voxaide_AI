@@ -1,3 +1,4 @@
+import { apiBaseUrl } from "@/services/api";
 import { useState } from "react";
 import Navigation from "@/components/Navigation";
 import { Button } from "@/components/ui/button";
@@ -29,8 +30,6 @@ const handleSubmit = async (e: React.FormEvent) => {
       inquiryType: formData.inquiry
     };
 
-    const isLocal = window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1";
-    const apiBaseUrl = isLocal ? "http://localhost:5000" : "https://voxaide-ai.onrender.com";
 
     const response = await fetch(`${apiBaseUrl}/api/contact`, {
       method: "POST",
@@ -59,10 +58,10 @@ const handleSubmit = async (e: React.FormEvent) => {
       inquiry: "demo"
     });
 
-  } catch (error: any) {
+  } catch (error) {
     toast({
       title: "Error Sending Message",
-      description: error.message || "Something went wrong.",
+      description: (error instanceof Error ? error.message : "") || "Something went wrong.",
       variant: "destructive"
     });
   }

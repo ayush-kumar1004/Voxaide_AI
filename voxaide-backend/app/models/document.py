@@ -5,7 +5,7 @@ import uuid
 
 class Document(BaseModel):
     """Metadata for an uploaded company knowledge document."""
-    id: str = Field(default_factory=lambda: f"doc_{uuid.uuid4().hex[:8]}")
+    id: str = Field(default_factory=lambda: f"doc_{uuid.uuid4().hex}")
     company_id: str
     filename: str
     file_type: str  # pdf, txt, docx, csv

@@ -1,144 +1,21 @@
-import os
-import hmac
 import hashlib
-import time
-from flask import Blueprint, request, jsonify
-from app.core.logging import logger
+import hmac
+import os
+import re
+
+import requests
+from firebase_admin import firestore
+from flask import Blueprint, g, jsonify, request
+
+from app.core.database import get_firestore_client
+from app.core.security import require_auth, require_company_access
 
 billing_bp = Blueprint("billing_bp", __name__, url_prefix="/api/billing")
-
-@billing_bp.route("/razorpay/create-order", methods=["POST"])
-def create_razorpay_order():
-    """
-    Creates a Razorpay order for subscription payment.
-    Falls back to sandbox simulation mode if Razorpay credentials are not yet set.
-    """
-    try:
-        data = request.get_json() or {}
-        plan_id = data.get("plan_id", "starter")
-        amount = int(data.get("amount", 2499)) # In main units
-        currency = data.get("currency", "INR")
-        company_id = data.get("company_id", "demo_company")
-
-        key_id = os.environ.get("RAZORPAY_KEY_ID")
-        key_secret = os.environ.get("RAZORPAY_KEY_SECRET")
-
-        amount_in_paise = amount * 100
-
-        if key_id and key_secret:
-            try:
-                import razorpay
-                client = razorpay.Client(auth=(key_id, key_secret))
-                order_payload = {
-                    "amount": amount_in_paise,
-                    "currency": currency,
-                    "receipt": f"rcpt_{company_id[:8]}_{int(time.time())}",
-                    "notes": {
-                        "company_id": company_id,
-                        "plan_id": plan_id
-                    }
-                }
-                order = client.order.create(data=order_payload)
-                return jsonify({
-                    "success": True,
-                    "order_id": order["id"],
-                    "amount": order["amount"],
-                    "currency": order["currency"],
-                    "key_id": key_id
-                }), 200
-            except Exception as rzp_err:
-                logger.warning("Razorpay client error, falling back to sandbox order", error=str(rzp_err))
-
-        # Fallback Sandbox / Simulation Order
-        simulated_order_id = f"order_sim_{int(time.time())}"
-        return jsonify({
-            "success": True,
-            "order_id": simulated_order_id,
-            "amount": amount_in_paise,
-            "currency": currency,
-            "key_id": key_id or "rzp_test_voxaide_demo",
-            "simulation": True
-        }), 200
-    except Exception as e:
-        logger.error("Error creating Razorpay order", error=str(e))
-        return jsonify({"success": False, "error": str(e)}), 500
-
-
-@billing_bp.route("/razorpay/verify-payment", methods=["POST"])
-def verify_razorpay_payment():
-    """
-    Verifies Razorpay payment signature and activates the company's subscription.
-    """
-    try:
-        data = request.get_json() or {}
-        order_id = data.get("razorpay_order_id", "")
-        payment_id = data.get("razorpay_payment_id", "")
-        signature = data.get("razorpay_signature", "")
-        company_id = data.get("company_id", "demo_company")
-        plan_id = data.get("plan_id", "starter")
-
-        key_secret = os.environ.get("RAZORPAY_KEY_SECRET")
-
-        is_valid = False
-        if key_secret and signature and not order_id.startswith("order_sim_"):
-            try:
-                msg = f"{order_id}|{payment_id}".encode("utf-8")
-                expected_sig = hmac.new(key_secret.encode("utf-8"), msg, hashlib.sha256).hexdigest()
-                is_valid = hmac.compare_digest(expected_sig, signature)
-            except Exception as sig_err:
-                logger.warning("Signature verification failed", error=str(sig_err))
-                is_valid = False
-        else:
-            # Simulation mode verification
-            is_valid = True
-
-        if is_valid:
-            # Update company status in database if available
-            try:
-                import firebase_admin
-                from firebase_admin import firestore
-                if firebase_admin._apps:
-                    db = firestore.client()
-                    company_ref = db.collection("companies").document(company_id)
-                    company_ref.set({
-                        "subscription": {
-                            "plan_id": plan_id,
-                            "status": "active",
-                            "payment_id": payment_id,
-                            "order_id": order_id,
-                            "activated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ")
-                        }
-                    }, merge=True)
-            except Exception as db_err:
-                logger.warning("Could not persist subscription to Firestore", error=str(db_err))
-
-            # Update in-memory company cache
-            from app.services.company_service import company_service
-            if company_id in company_service._companies_mem:
-                company_service._companies_mem[company_id]["subscription"] = {
-                    "plan_id": plan_id,
-                    "status": "active",
-                    "payment_id": payment_id,
-                    "order_id": order_id,
-                    "activated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ")
-                }
-
-            return jsonify({
-                "success": True,
-                "message": f"Payment verified. Plan '{plan_id}' activated for {company_id}.",
-                "plan_id": plan_id,
-                "status": "active"
-            }), 200
-        else:
-            return jsonify({
-                "success": False,
-                "error": "Invalid payment signature."
-            }), 400
-    except Exception as e:
-        logger.error("Error verifying payment", error=str(e))
-        return jsonify({"success": False, "error": str(e)}), 500
-
-
+PRICES = {
+    "starter": {"INR": 249900, "USD": 2900},
+    "growth": {"INR": 799900, "USD": 9900},
+    "enterprise": {"INR": 2499900, "USD": 29900},
+}
 PLAN_QUOTAS = {
     "starter": {
         "plan_name": "Starter",
@@ -167,62 +44,131 @@ PLAN_QUOTAS = {
 }
 
 
-@billing_bp.route("/webhook/razorpay", methods=["POST"])
-def razorpay_webhook():
-    """
-    Production Razorpay Webhook listener.
-    Verifies HMAC SHA256 signature and handles payment.captured, order.paid, and subscription events.
-    """
-    raw_payload = request.data
-    webhook_signature = request.headers.get("X-Razorpay-Signature", "")
-    webhook_secret = os.environ.get("RAZORPAY_WEBHOOK_SECRET")
+def signed(secret, payload, signature):
+    if not secret or not isinstance(signature, str) or not re.fullmatch("[0-9a-f]{64}", signature):
+        return False
+    return hmac.compare_digest(hmac.new(secret.encode(), payload, hashlib.sha256).hexdigest(), signature)
 
-    if webhook_secret:
-        expected_sig = hmac.new(webhook_secret.encode("utf-8"), raw_payload, hashlib.sha256).hexdigest()
-        if not hmac.compare_digest(expected_sig, webhook_signature):
-            logger.warning("Razorpay webhook signature verification failed")
-            return jsonify({"error": "Invalid webhook signature"}), 400
 
-    data = request.get_json(silent=True) or {}
-    event = data.get("event", "unknown")
-    payload = data.get("payload", {})
+def provider(method, path, **kwargs):
+    auth = (os.getenv("RAZORPAY_KEY_ID"), os.getenv("RAZORPAY_KEY_SECRET"))
+    if not all(auth):
+        raise ValueError("Billing unavailable")
+    response = requests.request(method, "https://api.razorpay.com/v1/" + path,
+                                auth=auth, timeout=10, **kwargs)
+    response.raise_for_status()
+    return response.json()
 
-    logger.info("Razorpay webhook received", event=event)
 
-    # Resolve company_id and plan_id from payment or order notes
-    payment_entity = payload.get("payment", {}).get("entity", {})
-    order_entity = payload.get("order", {}).get("entity", {})
-    notes = payment_entity.get("notes") or order_entity.get("notes") or {}
+@billing_bp.post("/razorpay/create-order")
+@require_auth
+@require_company_access()
+def create_order():
+    cid = g.company_id
+    if g.company_role != "owner":
+        return jsonify(error="Owner required"), 403
+    data = request.get_json()
+    plan, currency = data.get("plan_id"), data.get("currency")
+    amount = PRICES.get(plan, {}).get(currency)
+    if not amount:
+        return jsonify(error="Invalid plan or currency"), 400
+    db = get_firestore_client()
+    if not db:
+        return jsonify(error="Storage unavailable"), 503
+    price = dict(amount=amount, currency=currency)
+    try:
+        order = provider("POST", "orders", json=price)
+        oid = order["id"]
+        if not re.fullmatch(r"order_[a-zA-Z0-9]+", oid):
+            raise ValueError("Invalid provider order")
+        db.collection("billing_orders").document(oid).create({
+            **price, "company_id": cid, "plan_id": plan, "created_at": firestore.SERVER_TIMESTAMP
+        })
+    except (requests.RequestException, ValueError, KeyError):
+        return jsonify(error="Checkout unavailable"), 503
+    return jsonify(success=True, key_id=os.getenv("RAZORPAY_KEY_ID"), order_id=oid, **price)
 
-    company_id = notes.get("company_id")
-    plan_id = notes.get("plan_id", "growth")
 
-    if company_id and event in ("payment.captured", "order.paid", "subscription.activated", "subscription.charged"):
+@firestore.transactional
+def activate(transaction, db, payment, cid):
+    ref = db.collection("billing_orders").document(payment["order_id"])
+    order = ref.get(transaction=transaction).to_dict()
+    if not order or (cid is not None and order["company_id"] != cid):
+        return False
+    if any(payment.get(key) != order[key] for key in ("amount", "currency")):
+        return False
+    if order.get("payment_id"):
+        return order["payment_id"] == payment["id"]
+    company = db.collection("companies").document(order["company_id"])
+    previous = (company.get(transaction=transaction).to_dict() or {}).get("subscription", {})
+    transaction.update(ref, {"payment_id": payment["id"]})
+    if not previous.get("ordered_at") or previous["ordered_at"] <= order["created_at"]:
+        transaction.update(company, {"subscription": {
+            "plan_id": order["plan_id"], "status": "active", "payment_id": payment["id"],
+            "order_id": payment["order_id"], "ordered_at": order["created_at"],
+            "activated_at": firestore.SERVER_TIMESTAMP
+        }})
+    return True
+
+
+def settle(oid, pid, cid=None):
+    if not (re.fullmatch(r"order_[a-zA-Z0-9]+", oid or "") and
+            re.fullmatch(r"pay_[a-zA-Z0-9]+", pid or "")):
+        return jsonify(error="Invalid payment identifiers"), 400
+    db = get_firestore_client()
+    if not db:
+        return jsonify(error="Storage unavailable"), 503
+    try:
+        payment = provider("GET", "payments/" + pid)
+    except (ValueError, requests.RequestException):
+        return jsonify(error="Verification unavailable"), 503
+    if (payment.get("id") != pid or payment.get("order_id") != oid
+            or payment.get("status") != "captured" or payment.get("amount_refunded", 0)
+            or not activate(db.transaction(), db, payment, cid)):
+        return jsonify(error="Payment not confirmed"), 409
+    return jsonify(success=True, status="active" if cid else "received")
+
+
+@billing_bp.post("/razorpay/verify-payment")
+@require_auth
+@require_company_access()
+def verify_payment():
+    data = request.get_json()
+    oid, pid = data.get("razorpay_order_id"), data.get("razorpay_payment_id")
+    if not signed(os.getenv("RAZORPAY_KEY_SECRET"), f"{oid}|{pid}".encode(), data.get("razorpay_signature")):
+        return jsonify(error="Payment verification failed"), 400
+    return settle(oid, pid, g.company_id)
+
+
+@billing_bp.post("/webhook/razorpay")
+def webhook():
+    if not signed(os.getenv("RAZORPAY_WEBHOOK_SECRET"), request.get_data(),
+                  request.headers.get("X-Razorpay-Signature")):
+        return jsonify(error="Webhook verification failed"), 403
+    data = request.get_json()
+    if data.get("event") not in ("payment.captured", "order.paid"):
+        return jsonify(status="ignored")
+    payment = data.get("payload", {}).get("payment", {}).get("entity", {})
+    return settle(payment.get("order_id"), payment.get("id"))
+
+
+def subscription(company_id):
+    db = get_firestore_client()
+    if db:
+        company = db.collection("companies").document(company_id).get().to_dict() or {}
+    else:
         from app.services.company_service import company_service
-        sub_record = {
-            "plan_id": plan_id,
-            "status": "active",
-            "event": event,
-            "payment_id": payment_entity.get("id"),
-            "order_id": order_entity.get("id") or payment_entity.get("order_id"),
-            "updated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ")
-        }
-        if company_id in company_service._companies_mem:
-            company_service._companies_mem[company_id]["subscription"] = sub_record
-
-        try:
-            import firebase_admin
-            from firebase_admin import firestore
-            if firebase_admin._apps:
-                db = firestore.client()
-                db.collection("companies").document(company_id).set({"subscription": sub_record}, merge=True)
-        except Exception as err:
-            logger.warning("Could not persist webhook subscription update", error=str(err))
-
-    return jsonify({"status": "received", "event": event}), 200
+        company = company_service._companies_mem.get(company_id, {})
+    sub = company.get("subscription") or {}
+    plan = sub.get("plan_id") if sub.get("status") == "active" else "starter"
+    if plan not in PLAN_QUOTAS:
+        plan = "starter"
+    return sub, plan, PLAN_QUOTAS[plan]
 
 
 @billing_bp.route("/companies/<company_id>/quota", methods=["GET"])
+@require_auth
+@require_company_access()
 def get_company_quota(company_id: str):
     """
     Returns current plan tier, quota limits, and usage metrics for the company.
@@ -230,15 +176,7 @@ def get_company_quota(company_id: str):
     from app.services.company_service import company_service
     from app.services.telephony_service import telephony_service
 
-    company = company_service.get_company(company_id)
-    sub = {}
-    if company_id in company_service._companies_mem:
-        sub = company_service._companies_mem[company_id].get("subscription", {})
-    elif company and getattr(company, "subscription", None):
-        sub = company.subscription
-
-    plan_id = sub.get("plan_id", "growth") if sub else "growth"
-    quota = PLAN_QUOTAS.get(plan_id, PLAN_QUOTAS["growth"])
+    sub, plan_id, quota = subscription(company_id)
 
     agents = company_service.list_agents(company_id)
     calls = telephony_service.list_call_logs(company_id)
@@ -250,7 +188,7 @@ def get_company_quota(company_id: str):
         "company_id": company_id,
         "plan_id": plan_id,
         "plan_name": quota["plan_name"],
-        "status": sub.get("status", "active"),
+        "status": sub.get("status", "trial"),
         "quotas": {
             "max_agents": quota["max_agents"],
             "agents_used": len(agents),

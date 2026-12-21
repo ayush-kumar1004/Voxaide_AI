@@ -1,15 +1,29 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    match /users/{userId} {
-      allow read, write: if request.auth != null && request.auth.uid == userId;
-    }
-    match /contacts/{contactId} {
-      allow write: if true;
-      allow read: if request.auth != null;
-    }
-    match /{document=**} {
-      allow read, write: if request.auth != null;
+    // All company, contact, order and billing operations go through Flask.
+    match /users/{uid} {
+      function owner() {
+        return request.auth != null && request.auth.uid == uid;
+      }
+      function validProfile() {
+        let d = request.resource.data;
+        return d.firstName is string && d.lastName is string && d.company is string
+          && d.firstName.size() <= 120 && d.lastName.size() <= 120 && d.company.size() <= 160
+          && d.get('phone', '') is string && d.get('location', '') is string
+          && d.get('bio', '') is string && d.get('avatar', '') is string;
+      }
+      allow get: if owner();
+      allow create: if owner() && validProfile()
+        && request.resource.data.keys().hasOnly(['firstName', 'lastName', 'email', 'company',
+          'verified', 'accountType', 'joinDate'])
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.verified == false
+        && request.resource.data.accountType in ['business', 'personal']
+        && request.resource.data.joinDate is string;
+      allow update: if owner() && validProfile()
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['firstName', 'lastName', 'company', 'phone', 'location', 'bio', 'avatar']);
     }
   }
 }

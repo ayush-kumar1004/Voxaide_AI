@@ -342,11 +342,13 @@ def test_8_agent_orchestrator_books_appointment(companies):
 
     res = orchestrator.process(req)
 
-    assert len(res.tool_calls) == 1
-    assert res.tool_calls[0]["name"] == "book_appointment"
-    assert res.tool_calls[0]["result"]["success"] is True
-    assert "apt_" in res.tool_calls[0]["result"]["result"]["appointment_id"]
-    assert "successfully scheduled" in res.text
+    from app.services.actions import decide
+    thread = orchestrator.conversation_svc.get_conversation(c1.id, res.conversation_id)
+    assert "confirm" in res.text and not res.tool_calls
+    assert appointment_service.check_availability(c1.id, date_str, time_str)["available"]
+    result = decide(orchestrator.conversation_svc, orchestrator.tools, thread, res.metadata["action_id"], True)
+    assert "apt_" in result and "successfully scheduled" in result
+    assert not appointment_service.check_availability(c1.id, date_str, time_str)["available"]
 
 # ==============================================================================
 # 9. MODEL CANNOT FABRICATE SUCCESS WHEN TOOL FAILS
@@ -426,8 +428,7 @@ def test_10_human_escalation_trigger(companies):
 def test_11_rest_api_appointments(client, companies):
     c1, _ = companies
     headers = {
-        "Authorization": "Bearer mock_token",
-        "X-Test-User-Id": c1.owner_user_id,
+        "Authorization": "Bearer fixture:" + c1.owner_user_id,
         "X-Company-ID": c1.id
     }
 

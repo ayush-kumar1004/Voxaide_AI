@@ -7,8 +7,15 @@
     "dev": "vite",
     "build": "vite build",
     "build:dev": "vite build --mode development",
-    "lint": "eslint .",
-    "preview": "vite preview"
+    "typecheck": "tsc -p tsconfig.app.json --noEmit",
+    "lint": "eslint src tests scripts *.ts *.js",
+    "preview": "vite preview",
+    "test:chat": "playwright test",
+    "test:build": "node tests/build.mjs",
+    "stage:prepare": "node scripts/staging.mjs",
+    "stage:deploy": "node scripts/staging.mjs --deploy",
+    "test:postgres": "firebase emulators:exec --only firestore --project demo-voxaide \"python tests/postgres_integration.py\"",
+    "test:rules": "firebase emulators:exec --only firestore --project demo-voxaide \"node tests/firestore.mjs && python tests/workspace_emulator.py\""
   },
   "dependencies": {
     "@hookform/resolvers": "^3.9.0",
@@ -64,6 +71,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^9.9.0",
+    "@playwright/test": "^1.66.1",
     "@tailwindcss/typography": "^0.5.15",
     "@types/node": "^22.5.5",
     "@types/react": "^18.3.3",

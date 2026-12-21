@@ -1,9 +1,8 @@
 // src/firebase.ts
 import { initializeApp } from "firebase/app";
 import { getAuth, GoogleAuthProvider, GithubAuthProvider } from "firebase/auth";
-import { getFirestore } from "firebase/firestore";
 
-const firebaseConfig = {
+const firebaseConfig = import.meta.env.VITE_FIREBASE_CONFIG ? JSON.parse(import.meta.env.VITE_FIREBASE_CONFIG) : {
   apiKey: "AIzaSyAXe4wQxtJRLbzr9GrS-IKnSy8SvQacZKk",
   authDomain: "voxaide.firebaseapp.com",
   projectId: "voxaide",
@@ -19,7 +18,7 @@ const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const googleProvider = new GoogleAuthProvider();
 const githubProvider = new GithubAuthProvider();
-const db = getFirestore(app);
+
 
 // ✅ Export all together
-export { auth, db, googleProvider, githubProvider };
+export { app, auth, googleProvider, githubProvider };

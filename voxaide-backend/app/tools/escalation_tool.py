@@ -58,23 +58,19 @@ class EscalateToHumanTool(AgentTool):
             "customer_phone": customer_phone,
             "urgency": urgency,
             "created_at": now_iso,
-            "message": f"A human support representative for company '{company_id}' will follow up regarding: {reason}."
+            "message": f"Support request {ticket_id} is in the queue."
         }
-
-        self._escalations_mem[ticket_id] = record
 
         db = get_firestore_client()
         if db:
-            try:
-                db.collection("companies").document(company_id).collection("escalations").document(ticket_id).set(record)
-            except Exception as e:
-                logger.error("Firestore escalation record failed", error=str(e), ticket_id=ticket_id)
+            db.collection("companies").document(company_id).collection("escalations").document(ticket_id).create(record)
+        else:
+            self._escalations_mem[ticket_id] = record
 
         logger.info(
             "Human escalation recorded",
             company_id=company_id,
             ticket_id=ticket_id,
-            reason=reason,
             urgency=urgency
         )
 
@@ -82,6 +78,9 @@ class EscalateToHumanTool(AgentTool):
 
     def list_escalations(self, company_id: str) -> List[Dict[str, Any]]:
         """List escalation tickets for a specific tenant."""
+        db = get_firestore_client()
+        if db:
+            return [d.to_dict() for d in db.collection("companies").document(company_id).collection("escalations").stream()]
         return [e for e in self._escalations_mem.values() if e.get("company_id") == company_id]
 
 # Register the escalation tool by default

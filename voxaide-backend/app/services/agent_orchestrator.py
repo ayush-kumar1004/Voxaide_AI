@@ -1,3 +1,6 @@
+from app.services.actions import MUTATIONS, allowed_tools, propose
+import re
+from app.models.conversation import Message
 import time
 from typing import Optional, Dict, Any, List
 from dataclasses import dataclass, field
@@ -20,6 +23,7 @@ class AgentRequest:
     agent_id: Optional[str] = None
     conversation_id: Optional[str] = None
     user_id: Optional[str] = None
+    role: Optional[str] = None
     channel: str = "web_text"  # web_text, web_voice, phone
     metadata: Dict[str, Any] = field(default_factory=dict)
 
@@ -75,18 +79,18 @@ class AgentOrchestrator:
         if not chunks:
             return ""
 
-        import re
         stopwords = {
             "a", "an", "the", "in", "on", "at", "to", "for", "of", "with", "is", "are", "was",
             "were", "be", "been", "do", "does", "did", "have", "has", "had", "can", "could",
             "will", "would", "shall", "should", "and", "or", "but", "so", "if", "what", "which",
             "who", "whom", "this", "that", "these", "those", "am", "it", "its", "you", "your",
-            "i", "me", "my", "we", "our", "us", "they", "them", "their", "how", "why", "when", "where"
+            "i", "me", "my", "we", "our", "us", "they", "them", "their", "how", "why", "when", "where",
+            "about", "please", "tell", "also", "any", "more"
         }
 
         query_words = set(re.findall(r'\b[a-zA-Z0-9]+\b', query.lower())) - stopwords
         if not query_words:
-            query_words = set(re.findall(r'\b[a-zA-Z0-9]+\b', query.lower()))
+            return ""
 
         best_sentences = []
         for chunk in chunks:
@@ -108,9 +112,7 @@ class AgentOrchestrator:
             selected = [s for _, s in best_sentences[:3]]
             return " ".join(selected)
 
-        # Fallback to top chunk excerpt
-        top_text = chunks[0].get("content") or chunks[0].get("text") or ""
-        return top_text[:400].strip() + ("..." if len(top_text) > 400 else "")
+        return ""
 
     def process(self, request: AgentRequest) -> AgentResponse:
         start_time = time.time()
@@ -123,7 +125,7 @@ class AgentOrchestrator:
 
         # 1. Resolve Company Context
         company = self.company_svc.get_company(request.company_id)
-        if not company:
+        if not company or company.status != "active":
             logger.error("Company context could not be resolved", company_id=request.company_id)
             return AgentResponse(
                 text="Configuration error: requested company is not found or inactive.",
@@ -146,24 +148,27 @@ class AgentOrchestrator:
         history = self.conversation_svc.get_recent_messages(
             conversation_id=conversation.id,
             company_id=request.company_id,
-            limit=agent_config.max_context_turns
+            limit=max(1, min(50, agent_config.max_context_turns)) * 2
         )
 
-        # 5. Record user turn
-        self.conversation_svc.add_message(
-            conversation_id=conversation.id,
-            company_id=request.company_id,
-            role="user",
-            content=request.message,
-            metadata=request.metadata
-        )
+        # Carry forward recent user topics for elliptical follow-ups. Never use
+        # previous assistant answers as reference facts or retrieval instructions.
+        query = request.message
+        if re.search(r"\b(it|its|that|those|them|this|they|these|same|also)\b|^(and|what about|how about|how long)\b",
+                     query, re.I):
+            topics = [turn["content"][:300] for turn in history if turn["role"] == "user"]
+            query = " ".join([query, *topics[-2:]])
 
         # 6. Query Knowledge Base (RAG) with strict company_id isolation
-        retrieved_knowledge = self.knowledge_svc.search(
-            company_id=request.company_id,
-            query=request.message,
-            top_k=6
-        )
+        retrieval_failed = False
+        try:
+            retrieved_knowledge = self.knowledge_svc.search(
+                company_id=request.company_id, query=query, top_k=6)
+        except Exception as exc:
+            logger.warning("Knowledge lookup failed", company_id=request.company_id,
+                           error_type=type(exc).__name__)
+            retrieval_failed = True
+            retrieved_knowledge = []
 
         sources = [
             {
@@ -183,7 +188,14 @@ class AgentOrchestrator:
         )
 
         # 8. Available tool schemas
-        tool_schemas = self.tools.get_schemas()
+        tool_schemas = allowed_tools(self.tools, request)
+        permitted = {schema["name"] for schema in tool_schemas}
+        pending = None
+        system_prompt += (
+            "\nUse one supplied tool at a time. Appointment changes require separate confirmation. "
+            "Never claim an action succeeded before an actual result. Ask for missing details. "
+            "Never invent names, dates, phone numbers or record identifiers."
+        )
 
         # 9. Invoke LLM Provider
         executed_tools = []
@@ -197,6 +209,8 @@ class AgentOrchestrator:
             should_escalate = True
 
         try:
+            if retrieval_failed:
+                raise RuntimeError("Knowledge unavailable")
             llm_response = self.llm.generate(
                 prompt=request.message,
                 system_instruction=system_prompt,
@@ -205,39 +219,36 @@ class AgentOrchestrator:
                 temperature=0.2
             )
             reply_text = llm_response.content
+            if not reply_text.strip() and not llm_response.tool_calls:
+                raise ValueError("Empty model response")
 
-            # 10. Execute tools if requested by LLM
             if llm_response.tool_calls:
-                for call in llm_response.tool_calls:
-                    tool_result = self.tools.execute(
-                        name=call.name,
-                        company_id=request.company_id,
-                        arguments=call.arguments
-                    )
-                    executed_tools.append({
-                        "name": call.name,
-                        "arguments": call.arguments,
-                        "result": tool_result
-                    })
+                call = llm_response.tool_calls[0]
+                if len(llm_response.tool_calls) != 1 or call.name not in permitted:
+                    reply_text = "I cannot perform that request here. Please request one permitted action."
+                elif call.name == "query_company_database" and (
+                        not isinstance(call.arguments.get("value"), str)
+                        or not call.arguments["value"].strip()
+                        or not re.search(r"(?<![\w-])" + re.escape(call.arguments["value"].strip())
+                                         + r"(?![\w-])", request.message)):
+                    reply_text = "Please include the exact record identifier in your question."
+                elif call.name in MUTATIONS:
+                    try:
+                        pending = propose(request, call.name, call.arguments)
+                        reply_text = pending["summary"] + " Please confirm or decline."
+                    except (ValueError, KeyError) as exc:
+                        reply_text = str(exc) if isinstance(exc, ValueError) else "Please provide the missing appointment details."
+                        executed_tools.append({"name": call.name, "result": {"success": False, "error": reply_text}})
+                else:
+                    outcome = self.tools.execute(call.name, request.company_id, call.arguments)
+                    result = outcome.get("result", {})
+                    reply_text = (result.get("message") or result.get("reason") or "Request processed."
+                                  if outcome["success"] else outcome["error"])
+                    if call.name == "check_availability":
+                        result.pop("conflict_appointment_id", None)
                     if call.name == "escalate_to_human":
-                        should_escalate = True
-
-                    # Anti-Hallucination Guard: If a tool failed, synthesize failure explanation
-                    if not tool_result.get("success", False):
-                        err_msg = tool_result.get("error", "The requested action could not be completed.")
-                        if call.name == "book_appointment":
-                            reply_text = f"I apologize, but I could not book your appointment: {err_msg} Would you like to select an alternative time?"
-                        elif call.name == "reschedule_appointment":
-                            reply_text = f"I could not reschedule your appointment: {err_msg}"
-                        elif call.name == "cancel_appointment":
-                            reply_text = f"I could not cancel the appointment: {err_msg}"
-                        else:
-                            reply_text = f"Action could not be completed: {err_msg}"
-                    else:
-                        # Tool succeeded: if reply_text is empty, use tool confirmation message
-                        tool_msg = tool_result.get("result", {}).get("message")
-                        if not reply_text and tool_msg:
-                            reply_text = tool_msg
+                        should_escalate = outcome["success"]
+                    executed_tools.append({"name": call.name, "result": outcome})
 
             # Strict Safety Enforcement:
             if is_safety_emergency and not any(t.get("name") == "escalate_to_human" for t in executed_tools):
@@ -245,22 +256,11 @@ class AgentOrchestrator:
                 executed_tools.append({"name": "escalate_to_human", "arguments": {"reason": "Safety hazard reported by customer"}, "result": tool_res})
                 should_escalate = True
 
-            # Strict Anti-Fabrication Check for Booking:
-            booking_claim_keywords = ["has been booked", "successfully booked", "have booked your appointment", "confirmed your appointment", "appointment is booked"]
-            claims_booking = any(kw in reply_text.lower() for kw in booking_claim_keywords)
-            has_successful_booking = any(
-                t.get("name") == "book_appointment" and t.get("result", {}).get("success") is True
-                for t in executed_tools
-            )
-
-            if claims_booking and not has_successful_booking:
-                logger.warning("Model fabricated booking without successful book_appointment tool execution. Intercepting response.", company_id=request.company_id)
-                failed_booking = next((t for t in executed_tools if t.get("name") == "book_appointment"), None)
-                if failed_booking:
-                    err = failed_booking.get("result", {}).get("error", "The requested slot is unavailable.")
-                    reply_text = f"I apologize, but your appointment could not be booked: {err} Would you like to try another date or time?"
-                else:
-                    reply_text = "To confirm your appointment, please provide your name, phone number, and preferred date and time so I can book it for you."
+            if not llm_response.tool_calls and re.search(
+                r"\b(?:booked|confirmed|scheduled|rescheduled|cancelled|canceled)\b",
+                reply_text, re.I
+            ) and re.search(r"\b(?:appointment|booking|reservation|slot|visit)\b", reply_text, re.I):
+                reply_text = "No calendar change was made. Please review the appointment before confirming."
 
         except Exception as e:
             logger.error("LLM generation failed in orchestrator", error=str(e), company_id=request.company_id)
@@ -275,8 +275,10 @@ class AgentOrchestrator:
                 tool_res = self.tools.execute("escalate_to_human", company_id=request.company_id, arguments={"reason": "Urgent safety hazard reported"})
                 executed_tools.append({"name": "escalate_to_human", "arguments": {"reason": "Urgent safety hazard reported"}, "result": tool_res})
 
-            elif retrieved_knowledge:
-                extracted_snippet = self._extract_relevant_snippet(request.message, retrieved_knowledge)
+            elif retrieval_failed:
+                reply_text = "I could not access the company knowledge base. Please try again shortly."
+            elif retrieved_knowledge and (extracted_snippet := self._extract_relevant_snippet(query, retrieved_knowledge[:1])):
+                sources = sources[:1]
                 top_doc = retrieved_knowledge[0].get("document_name") or ""
                 source_prefix = f"Based on {top_doc}:\n\n" if top_doc else ""
                 reply_text = (
@@ -285,6 +287,7 @@ class AgentOrchestrator:
                 )
                 should_escalate = False
             else:
+                sources = []
                 clean_query = request.message.lower().strip()
                 is_company_identity = any(k in clean_query for k in [
                     "company name", "which company", "what company", "who are you", "who am i speaking", "what is your name"
@@ -296,14 +299,20 @@ class AgentOrchestrator:
                     reply_text = "I don't have confirmed information about this in my current knowledge base. Let me connect you with our support team."
                     should_escalate = True
 
-        # 11. Record assistant response to memory
-        self.conversation_svc.add_message(
-            conversation_id=conversation.id,
-            company_id=request.company_id,
-            role="assistant",
-            content=reply_text,
-            metadata={"tool_calls": executed_tools, "sources": sources}
-        )
+        if is_safety_emergency:
+            pending = None
+            if not any(t["name"] == "escalate_to_human" and t["result"].get("success")
+                       for t in executed_tools):
+                reply_text = "I could not reach the support queue. Please contact the company directly."
+
+        common = {"conversation_id": conversation.id, "company_id": request.company_id}
+        self.conversation_svc.append(conversation, [
+            Message(**common, role="user", content=request.message,
+                    metadata={**request.metadata, "channel": request.channel}),
+            Message(**common, role="assistant", content=reply_text,
+                    metadata={"channel": request.channel, "sources": sources,
+                              "tool_calls": executed_tools}),
+        ], pending=pending)
 
         latency_ms = round((time.time() - start_time) * 1000, 2)
         logger.info(
@@ -320,7 +329,8 @@ class AgentOrchestrator:
             tool_calls=executed_tools,
             sources=sources,
             should_escalate=should_escalate,
-            latency_ms=latency_ms
+            latency_ms=latency_ms,
+            metadata={"action_id": pending["id"] if pending else None}
         )
 
 # Global orchestrator instance

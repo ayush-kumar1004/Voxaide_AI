@@ -65,12 +65,14 @@ class ToolRegistry:
         safe_kwargs = {k: v for k, v in (arguments or {}).items() if k != "company_id"}
 
         try:
-            logger.info("Executing tool", tool_name=name, company_id=company_id, arguments=safe_kwargs)
+            logger.info("Executing tool", tool_name=name, company_id=company_id)
             result = tool.execute(company_id=company_id, **safe_kwargs)
             return {"success": True, "result": result}
-        except Exception as e:
-            logger.error("Tool execution exception", tool_name=name, company_id=company_id, error=str(e))
-            return {"success": False, "error": str(e)}
+        except ValueError as exc:
+            return {"success": False, "error": str(exc)}
+        except Exception:
+            logger.error("Tool execution failed", tool_name=name, company_id=company_id)
+            return {"success": False, "error": "Service unavailable. Check the record before retrying."}
 
 # Global tool registry instance
 tool_registry = ToolRegistry()

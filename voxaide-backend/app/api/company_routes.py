@@ -115,51 +115,9 @@ def get_company_analytics(company_id: str):
 @require_auth
 @require_company_access("company_id")
 def company_agent_chat(company_id: str):
-    """Company-specific agent chat endpoint matching /api/companies/<company_id>/agent/chat."""
-    if request.method == "OPTIONS":
-        return jsonify({"status": "ok"}), 200
+    from app.api.chat import chat_turn
+    return chat_turn(company_id)
 
-    from app.services.audio_service import audio_service
-    from app.services.agent_orchestrator import agent_orchestrator, AgentRequest
-
-    data = request.get_json(silent=True) or {}
-    message = data.get("message", "").strip()
-    conversation_id = data.get("conversation_id")
-    channel = data.get("channel", "web_text")
-    want_audio = data.get("synthesize_audio", False)
-
-    if not message:
-        return jsonify({"error": "Message cannot be empty."}), 400
-
-    user_id = getattr(g, "user", {}).get("uid")
-
-    agent_request = AgentRequest(
-        company_id=company_id,
-        message=message,
-        conversation_id=conversation_id,
-        user_id=user_id,
-        channel=channel,
-        metadata={"client": "dashboard_chat"}
-    )
-
-    response = agent_orchestrator.process(agent_request)
-
-    audio_url = None
-    if want_audio and response.text:
-        audio_url = audio_service.synthesize_speech_url(
-            text=response.text,
-            base_url=request.host_url
-        )
-
-    return jsonify({
-        "response": response.text,
-        "audio_url": audio_url,
-        "conversation_id": response.conversation_id,
-        "tool_calls": response.tool_calls,
-        "sources": response.sources,
-        "should_escalate": response.should_escalate,
-        "latency_ms": response.latency_ms
-    }), 200
 
 @company_bp.route("/<company_id>/voice/preview", methods=["POST"])
 @require_auth
@@ -196,3 +154,31 @@ def preview_company_voice(company_id: str):
         "provider": provider
     }), 200
 
+
+
+@company_bp.route("/workspace", methods=["POST"])
+@require_auth
+def resolve_workspace():
+    """Use existing membership or atomically provision a personal workspace once."""
+    import uuid
+    from google.api_core.exceptions import AlreadyExists
+    from app.core.database import get_firestore_client
+
+    uid = g.user["uid"]
+    db = get_firestore_client()
+    if db is None:
+        return jsonify(error="Workspace storage unavailable"), 503
+    members = db.collection("company_members").where("user_id", "==", uid).stream()
+    for doc in members:
+        cid = doc.to_dict().get("company_id")
+        if cid and company_service.verify_user_access(uid, cid):
+            return jsonify(company_id=cid)
+    cid = "cmp_" + uuid.uuid5(uuid.NAMESPACE_URL, "voxaide:workspace:" + uid).hex
+    profile = db.collection("users").document(uid).get().to_dict() or {}
+    name = profile.get("company") or g.user.get("name") or "My workspace"
+    try:
+        company_service.create_company(name=str(name)[:120], owner_user_id=uid, workspace_id=cid)
+    except AlreadyExists:
+        if not company_service.verify_user_access(uid, cid):
+            return jsonify(error="Workspace access unavailable"), 403
+    return jsonify(company_id=cid)

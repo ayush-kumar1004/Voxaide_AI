@@ -1,3 +1,4 @@
+import { auth } from "@/firebase";
 import { useState, useEffect } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { Button } from "@/components/ui/button";
@@ -5,17 +6,13 @@ import { Menu, X, Mic, Zap, User, LogOut, BarChart3 } from "lucide-react";
 
 const Navigation = () => {
   const [isOpen, setIsOpen] = useState(false);
-  const [user, setUser] = useState<any>(null);
+  const [user, setUser] = useState<typeof auth.currentUser>(null);
   const location = useLocation();
 
-  useEffect(() => {
-    const userData = localStorage.getItem('user');
-    if (userData) {
-      setUser(JSON.parse(userData));
-    }
-  }, [location]);
+  useEffect(() => auth.onAuthStateChanged(setUser), []);
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    await auth.signOut();
     localStorage.removeItem('user');
     setUser(null);
     setIsOpen(false);
@@ -67,7 +64,7 @@ const Navigation = () => {
             {user ? (
               <>
                 <span className="text-sm text-muted-foreground">
-                  Welcome, {user.firstName}
+                  Welcome, {user.displayName || user.email}
                 </span>
                 <Link to="/dashboard">
                   <Button variant="outline" size="sm" className="font-medium">
@@ -140,7 +137,7 @@ const Navigation = () => {
                 {user ? (
                   <>
                     <div className="px-2 py-1 text-sm text-muted-foreground">
-                      Welcome, {user.firstName}
+                      Welcome, {user.displayName || user.email}
                     </div>
                     <Link to="/dashboard" onClick={() => setIsOpen(false)}>
                       <Button variant="outline" className="w-full justify-start font-medium">

@@ -3,31 +3,14 @@ import re
 import hashlib
 import math
 from typing import List, Optional
-import google.generativeai as genai
+from app.providers.gemini_http import invoke, ProviderError
 from app.providers.base import EmbeddingProvider
-from app.core.logging import logger
 
-CANDIDATE_EMBEDDING_MODELS = [
-    "models/gemini-embedding-001",
-    "gemini-embedding-001",
-    "models/gemini-embedding-2-preview",
-    "gemini-embedding-2-preview",
-    "models/gemini-embedding-2",
-    "text-embedding-004",
-    "models/text-embedding-004"
-]
 
 class GeminiEmbeddingProvider(EmbeddingProvider):
-    """
-    Embedding provider using Google's gemini-embedding-001 model.
-    Includes smart model candidate resolution and high-accuracy offline pseudo-embeddings.
-    """
-
     def __init__(self, model_name: str = "models/gemini-embedding-001", api_key: Optional[str] = None):
         self.model_name = model_name
         self.api_key = api_key or os.environ.get("GEMINI_API_KEY")
-        if self.api_key:
-            genai.configure(api_key=self.api_key)
 
     def _deterministic_mock_embed(self, text: str, dim: int = 768) -> List[float]:
         """
@@ -55,49 +38,22 @@ class GeminiEmbeddingProvider(EmbeddingProvider):
         return [round(x / norm, 6) for x in vec]
 
     def embed_text(self, text: str) -> List[float]:
-        if os.environ.get("APP_ENV") == "testing" or not self.api_key:
-            return self._deterministic_mock_embed(text)
-
-        models_to_try = [self.model_name] + [m for m in CANDIDATE_EMBEDDING_MODELS if m != self.model_name]
-
-        for m in models_to_try:
-            try:
-                res = genai.embed_content(
-                    model=m,
-                    content=text,
-                    task_type="retrieval_query"
-                )
-                emb = res.get("embedding", [])
-                if emb:
-                    self.model_name = m
-                    return emb
-            except Exception as e:
-                logger.info(f"Embedding model '{m}' failed, trying next", error=str(e)[:100])
-                continue
-
-        logger.warning("All Gemini embedding models failed, using deterministic fallback")
-        return self._deterministic_mock_embed(text)
+        return self._embed([text], "RETRIEVAL_QUERY")[0]
 
     def embed_documents(self, texts: List[str]) -> List[List[float]]:
-        if os.environ.get("APP_ENV") == "testing" or not self.api_key:
+        return self._embed(texts, "RETRIEVAL_DOCUMENT")
+
+    def _embed(self, texts, task):
+        if os.getenv("APP_ENV") == "testing":
             return [self._deterministic_mock_embed(t) for t in texts]
-
-        models_to_try = [self.model_name] + [m for m in CANDIDATE_EMBEDDING_MODELS if m != self.model_name]
-
-        for m in models_to_try:
-            try:
-                res = genai.embed_content(
-                    model=m,
-                    content=texts,
-                    task_type="retrieval_document"
-                )
-                emb = res.get("embedding", [])
-                if emb:
-                    self.model_name = m
-                    return emb
-            except Exception as e:
-                logger.info(f"Batch embedding model '{m}' failed, trying next", error=str(e)[:100])
-                continue
-
-        logger.warning("All Batch Gemini embedding models failed, using deterministic fallback")
-        return [self._deterministic_mock_embed(t) for t in texts]
+        model = "models/" + self.model_name.removeprefix("models/")
+        vectors = []
+        for i in range(0, len(texts), 100):
+            batch = [{"model": model, "taskType": task, "content": {"parts": [{"text": text}]}}
+                     for text in texts[i:i+100]]
+            response = invoke(self.api_key, model, "batchEmbedContents", {"requests": batch})
+            embeddings = response.get("embeddings", [])
+            if len(embeddings) != len(batch) or any(not item.get("values") for item in embeddings):
+                raise ProviderError("missing embeddings")
+            vectors.extend(item["values"] for item in embeddings)
+        return vectors

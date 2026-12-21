@@ -38,7 +38,7 @@ def upload_document(company_id: str):
         return jsonify({"error": str(val_err)}), 400
     except Exception as e:
         logger.error("Document upload failed", error=str(e), company_id=company_id, filename=filename)
-        return jsonify({"error": f"Failed to ingest document: {str(e)}"}), 500
+        return jsonify({"error": "Failed to save or index the document."}), 500
 
 @knowledge_bp.route("/<company_id>/knowledge/documents", methods=["GET"])
 @require_auth

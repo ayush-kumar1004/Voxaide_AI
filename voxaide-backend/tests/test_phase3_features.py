@@ -16,14 +16,17 @@ def client(app):
 @pytest.fixture
 def auth_headers():
     return {
-        "Authorization": "Bearer dev_token_demo_company",
+        "Authorization": "Bearer fixture:user_demo_company",
         "X-Company-ID": "demo_company",
         "Content-Type": "application/json"
     }
 
-def test_telephony_stream_twiml(client):
+def test_telephony_stream_twiml(client, twilio_post):
     """Verifies that inbound calls requesting stream mode return Twilio Stream TwiML."""
-    res = client.get("/api/telephony/voice/inbound?company_id=demo_company&stream=true")
+    from app.services.telephony_service import telephony_service
+    telephony_service.register_phone_number("demo_company", "+15550100")
+    res = twilio_post(client, "/api/telephony/voice/inbound?stream=true",
+                      {"CallSid": "CAstream", "To": "+15550100"})
     assert res.status_code == 200
     assert "Stream" in res.data.decode("utf-8")
     assert "wss://" in res.data.decode("utf-8")
@@ -62,9 +65,9 @@ def test_voice_preview(client, auth_headers):
     assert data["success"] is True
     assert "preview_url" in data
 
-def test_company_quota(client):
+def test_company_quota(client, auth_headers):
     """Verifies company quota returns plan parameters."""
-    res = client.get("/api/billing/companies/demo_company/quota")
+    res = client.get("/api/billing/companies/demo_company/quota", headers=auth_headers)
     assert res.status_code == 200
     data = res.get_json()
     assert data["success"] is True
@@ -72,8 +75,8 @@ def test_company_quota(client):
     assert "max_agents" in data["quotas"]
     assert "max_call_minutes" in data["quotas"]
 
-def test_razorpay_webhook_processing(client):
-    """Verifies webhook processing and plan updating."""
+def test_unsigned_webhook_is_denied(client):
+    """Never activate from untrusted payment notes."""
     webhook_payload = {
         "event": "payment.captured",
         "payload": {
@@ -94,6 +97,4 @@ def test_razorpay_webhook_processing(client):
         headers={"Content-Type": "application/json"},
         data=json.dumps(webhook_payload)
     )
-    assert res.status_code == 200
-    data = res.get_json()
-    assert data["status"] == "received"
+    assert res.status_code == 403

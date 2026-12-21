@@ -16,8 +16,8 @@ import {
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { getAuth, onAuthStateChanged } from "firebase/auth";
-import { doc, getDoc, updateDoc } from "firebase/firestore";
-import { db } from "@/firebase";
+import { getFirestore, doc, getDoc, updateDoc } from "firebase/firestore";
+import { app } from "@/firebase";
 
 interface ProfileData {
   firstName: string;
@@ -45,18 +45,15 @@ const Profile = () => {
     const auth = getAuth();
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       if (user) {
-        console.log("✅ Logged in UID:", user.uid);
         try {
-          const docRef = doc(db, "users", user.uid);
+          const docRef = doc(getFirestore(app), "users", user.uid);
           const docSnap = await getDoc(docRef);
 
           if (docSnap.exists()) {
             const data = docSnap.data() as ProfileData;
-            console.log("✅ Profile data loaded:", data);
             setProfileData(data);
             setFormData(data);
           } else {
-            console.log("❌ No profile found for this UID in Firestore");
             toast({
               title: "Profile not found",
               description: "No profile information exists for this account.",
@@ -78,7 +75,7 @@ const Profile = () => {
       }
     });
     return () => unsubscribe();
-  }, []);
+  }, [navigate, toast]);
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
     const { name, value } = e.target;
@@ -91,7 +88,7 @@ const Profile = () => {
     if (!user) return;
 
     try {
-      const userRef = doc(db, "users", user.uid);
+      const userRef = doc(getFirestore(app), "users", user.uid);
       await updateDoc(userRef, formData as Partial<ProfileData>);
       setProfileData((prev) => ({ ...prev!, ...formData }));
       setIsEditing(false);
@@ -194,7 +191,7 @@ const Profile = () => {
                   name={key}
                   type={key === "email" ? "email" : "text"}
                   disabled={!isEditing || key === "email"}
-                  value={(formData as any)[key] || ""}
+                  value={String(formData[key as keyof typeof formData] ?? "")}
                   onChange={handleInputChange}
                 />
               </div>

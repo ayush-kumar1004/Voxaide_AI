@@ -1,7 +1,4 @@
-/**
- * VoxAide Razorpay Payment Integration Service
- * Supports live/test Razorpay keys and safe sandbox simulation mode.
- */
+import { apiBaseUrl, apiFetch, resolveWorkspace } from "./api";
 
 export interface RazorpayPaymentOptions {
   planId: string;
@@ -12,7 +9,7 @@ export interface RazorpayPaymentOptions {
   customerName?: string;
   customerPhone?: string;
   onSuccess: (paymentResult: { paymentId: string; orderId: string; planId: string }) => void;
-  onFailure: (error: any) => void;
+  onFailure: (error: unknown) => void;
 }
 
 export const loadRazorpayScript = (): Promise<boolean> => {
@@ -31,84 +28,36 @@ export const loadRazorpayScript = (): Promise<boolean> => {
   });
 };
 
-export const initiateRazorpayCheckout = async (options: RazorpayPaymentOptions) => {
-  const isLoaded = await loadRazorpayScript();
-  const razorpayKey = (import.meta as any).env?.VITE_RAZORPAY_KEY_ID || "rzp_test_voxaide_demo";
+type Receipt = { razorpay_payment_id: string; razorpay_order_id: string; razorpay_signature: string };
+type Checkout = new (settings: Record<string, unknown>) => { open(): void };
 
-  // Check if Razorpay object is available in browser window
-  const Razorpay = (window as any).Razorpay;
-
-  if (isLoaded && Razorpay && razorpayKey && !razorpayKey.includes("demo")) {
-    try {
-      const rzpOptions = {
-        key: razorpayKey,
-        amount: options.currency === "INR" ? options.amount * 100 : options.amount * 100, // paise / cents
-        currency: options.currency,
-        name: "VoxAide AI",
-        description: `Subscription: ${options.planName}`,
-        image: "https://voxaide-main.vercel.app/favicon.ico",
-        prefill: {
-          name: options.customerName || "Enterprise Client",
-          email: options.customerEmail || "client@company.com",
-          contact: options.customerPhone || "+919876543210"
-        },
-        theme: {
-          color: "#2563EB" // VoxAide brand blue
-        },
-        handler: function (response: any) {
-          options.onSuccess({
-            paymentId: response.razorpay_payment_id || `pay_${Date.now()}`,
-            orderId: response.razorpay_order_id || `order_${Date.now()}`,
-            planId: options.planId
-          });
-        },
-        modal: {
-          ondismiss: function () {
-            options.onFailure(new Error("Payment dismissed by user"));
-          }
-        }
-      };
-
-      const paymentObject = new Razorpay(rzpOptions);
-      paymentObject.open();
-      return;
-    } catch (err) {
-      console.warn("Razorpay standard modal failed, falling back to simulated sandbox:", err);
-    }
-  }
-
-  // Fallback: Sandbox / Simulation Checkout Modal (instant test flow)
-  simulateSandboxCheckout(options);
-};
-
-const simulateSandboxCheckout = (options: RazorpayPaymentOptions) => {
-  const simulatedPaymentId = `pay_sim_${Date.now().toString(36)}`;
-  const simulatedOrderId = `order_sim_${Date.now().toString(36)}`;
-
-  // Store subscription locally in active user profile
+export async function initiateRazorpayCheckout(options: RazorpayPaymentOptions) {
   try {
-    const existingUserStr = localStorage.getItem("user");
-    if (existingUserStr) {
-      const user = JSON.parse(existingUserStr);
-      user.subscription = {
-        planId: options.planId,
-        planName: options.planName,
-        status: "active",
-        amount: options.amount,
-        currency: options.currency,
-        activatedAt: new Date().toISOString()
-      };
-      localStorage.setItem("user", JSON.stringify(user));
-    }
-  } catch (e) {
-    console.error("Could not update local storage subscription", e);
-  }
-
-  setTimeout(() => {
-    options.onSuccess({
-      paymentId: simulatedPaymentId,
-      orderId: simulatedOrderId,
-      planId: options.planId
-    });
-  }, 1000);
-};
+    const company_id = await resolveWorkspace();
+    const post = async (path: string, body: object) => {
+      const response = await apiFetch(apiBaseUrl + "/api/billing/razorpay/" + path, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...body, company_id }),
+      });
+      if (!response.ok) throw new Error("Payment not confirmed");
+      return response.json();
+    };
+    const order = await post("create-order", { plan_id: options.planId, currency: options.currency });
+    if (!await loadRazorpayScript()) throw new Error("Checkout unavailable");
+    const { Razorpay } = window as Window & { Razorpay?: Checkout };
+    if (!Razorpay) throw new Error("Checkout unavailable");
+    new Razorpay({
+      key: order.key_id, order_id: order.order_id, amount: order.amount, currency: order.currency,
+      name: "VoxAide", description: options.planName,
+      prefill: { name: options.customerName, email: options.customerEmail },
+      modal: { ondismiss: () => options.onFailure(new Error("Cancelled")) },
+      handler: async (receipt: Receipt) => {
+        try {
+          const result = await post("verify-payment", receipt);
+          if (!result.success || result.status !== "active") throw new Error("Unconfirmed payment");
+          options.onSuccess({ paymentId: receipt.razorpay_payment_id, orderId: order.order_id, planId: options.planId });
+        } catch (error) { options.onFailure(error); }
+      },
+    }).open();
+  } catch (error) { options.onFailure(error); }
+}

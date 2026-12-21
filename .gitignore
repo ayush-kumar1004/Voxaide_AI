@@ -31,6 +31,8 @@ dist-ssr
 *.sw?
 
 .vercel
+.staging/
+firebase.staging.generated.json
 
 # Firebase/Google keys & environment secrets
 .env

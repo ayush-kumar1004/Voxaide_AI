@@ -183,13 +183,15 @@ class RescheduleAppointmentTool(AgentTool):
         company_id: str,
         appointment_id: str,
         new_date: str,
-        new_time: str
+        new_time: str,
+        expected_version: Optional[str] = None
     ) -> Dict[str, Any]:
         appt = appointment_service.reschedule_appointment(
             company_id=company_id,
             appointment_id=appointment_id,
             new_date_str=new_date,
-            new_time_str=new_time
+            new_time_str=new_time,
+            expected_version=expected_version
         )
         return {
             "appointment_id": appt.id,
@@ -235,12 +237,14 @@ class CancelAppointmentTool(AgentTool):
         self,
         company_id: str,
         appointment_id: str,
-        reason: Optional[str] = None
+        reason: Optional[str] = None,
+        expected_version: Optional[str] = None
     ) -> Dict[str, Any]:
         appt = appointment_service.cancel_appointment(
             company_id=company_id,
             appointment_id=appointment_id,
-            reason=reason
+            reason=reason,
+            expected_version=expected_version
         )
         return {
             "appointment_id": appt.id,

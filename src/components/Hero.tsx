@@ -71,7 +71,17 @@ const Hero = () => {
   };
 
   const toggleMic = () => {
-    const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    type Recognition = new () => {
+      lang: string;
+      interimResults: boolean;
+      onstart: () => void;
+      onresult: (event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void;
+      onerror: () => void;
+      onend: () => void;
+      start(): void;
+    };
+    const browser = window as Window & { SpeechRecognition?: Recognition; webkitSpeechRecognition?: Recognition };
+    const SpeechRecognition = browser.SpeechRecognition || browser.webkitSpeechRecognition;
     if (!SpeechRecognition) {
       handleRunDemo(SAMPLE_QUERIES[0].text);
       return;
@@ -87,7 +97,7 @@ const Hero = () => {
       recognition.lang = "en-US";
       recognition.interimResults = false;
       recognition.onstart = () => setIsSpeaking(true);
-      recognition.onresult = (event: any) => {
+      recognition.onresult = (event) => {
         const transcript = event.results[0][0].transcript;
         setIsSpeaking(false);
         handleRunDemo(transcript);
@@ -131,7 +141,7 @@ const Hero = () => {
           {/* Subtitle */}
           <p className="text-lg sm:text-xl text-muted-foreground max-w-3xl mx-auto mb-8 leading-relaxed">
             Deploy intelligent AI voice agents that resolve customer calls, execute live read-only queries 
-            against your PostgreSQL database, and learn from company docs in <span className="font-semibold text-foreground">under 300 milliseconds</span>.
+            against your PostgreSQL database, and learn from company docs in the same conversation.
           </p>
 
           {/* Primary Call to Actions */}

@@ -55,9 +55,9 @@ def test_1_phone_number_lookup(telephony_tenants):
     assert telephony_service.get_company_for_phone_number("+14155559999") == c2.id
     assert telephony_service.get_company_for_phone_number("+19999999999") is None
 
-def test_2_inbound_call_twiml(client, telephony_tenants):
+def test_2_inbound_call_twiml(twilio_post, client, telephony_tenants):
     c1, _ = telephony_tenants
-    res = client.post(
+    res = twilio_post(client,
         "/api/telephony/voice/inbound",
         data={
             "From": "+16505551234",
@@ -79,13 +79,15 @@ def test_2_inbound_call_twiml(client, telephony_tenants):
     assert say is not None
     assert len(say.text) > 0
 
-def test_3_voice_gather_processes_speech(client, telephony_tenants):
+def test_3_voice_gather_processes_speech(twilio_post, client, telephony_tenants):
     c1, _ = telephony_tenants
-    res = client.post(
+    telephony_service.record_call_start("CA123456789", c1.id, "+16505551234", "+14155552671")
+    res = twilio_post(client,
         f"/api/telephony/voice/gather?company_id={c1.id}",
         data={
             "CallSid": "CA123456789",
             "From": "+16505551234",
+            "To": "+14155552671",
             "SpeechResult": "What are your business hours?"
         }
     )
@@ -98,8 +100,9 @@ def test_3_voice_gather_processes_speech(client, telephony_tenants):
     assert say is not None
     assert len(say.text) > 0
 
-def test_4_call_status_callback(client):
-    res = client.post(
+def test_4_call_status_callback(twilio_post, client, telephony_tenants):
+    telephony_service.record_call_start("CA123456789", telephony_tenants[0].id, "+16505551234", "+14155552671")
+    res = twilio_post(client,
         "/api/telephony/voice/status",
         data={
             "CallSid": "CA123456789",
@@ -116,8 +119,7 @@ def test_4_call_status_callback(client):
 def test_5_conversations_api(client, telephony_tenants):
     c1, _ = telephony_tenants
     headers = {
-        "Authorization": "Bearer mock_token",
-        "X-Test-User-Id": c1.owner_user_id,
+        "Authorization": "Bearer fixture:" + c1.owner_user_id,
         "X-Company-ID": c1.id
     }
     # Create conversation
@@ -134,8 +136,7 @@ def test_5_conversations_api(client, telephony_tenants):
 def test_6_analytics_api(client, telephony_tenants):
     c1, _ = telephony_tenants
     headers = {
-        "Authorization": "Bearer mock_token",
-        "X-Test-User-Id": c1.owner_user_id,
+        "Authorization": "Bearer fixture:" + c1.owner_user_id,
         "X-Company-ID": c1.id
     }
     res = client.get(f"/api/companies/{c1.id}/analytics", headers=headers)
@@ -161,8 +162,7 @@ def test_7_audio_service_synthesize():
 def test_8_company_agent_chat_api(client, telephony_tenants):
     c1, _ = telephony_tenants
     headers = {
-        "Authorization": "Bearer mock_token",
-        "X-Test-User-Id": c1.owner_user_id,
+        "Authorization": "Bearer fixture:" + c1.owner_user_id,
         "X-Company-ID": c1.id
     }
     res = client.post(

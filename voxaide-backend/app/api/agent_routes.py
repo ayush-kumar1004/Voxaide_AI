@@ -10,94 +10,27 @@ agent_bp = Blueprint("agent_routes", __name__, url_prefix="/api/agent")
 @require_auth
 @require_company_access("company_id")
 def test_agent():
-    """
-    Authenticated text-based agent testing endpoint.
-    Verifies user has access to company_id, then processes the message via AgentOrchestrator.
-    """
-    data = request.get_json() or {}
-    company_id = data.get("company_id")
-    message = data.get("message", "").strip()
-    conversation_id = data.get("conversation_id")
-    channel = data.get("channel", "web_text")
+    from app.api.chat import chat_turn
+    return chat_turn(g.company_id)
 
-    if not message:
-        return jsonify({"error": "Message cannot be empty."}), 400
-
-    user_id = g.user.get("uid")
-
-    agent_request = AgentRequest(
-        company_id=company_id,
-        message=message,
-        conversation_id=conversation_id,
-        user_id=user_id,
-        channel=channel,
-        metadata={"client": "test_agent_api"}
-    )
-
-    response = agent_orchestrator.process(agent_request)
-
-    return jsonify({
-        "response": response.text,
-        "conversation_id": response.conversation_id,
-        "tool_calls": response.tool_calls,
-        "sources": response.sources,
-        "should_escalate": response.should_escalate,
-        "latency_ms": response.latency_ms
-    }), 200
 
 @agent_bp.route("/companies/<company_id>/agent/chat", methods=["POST"])
 @require_auth
 @require_company_access("company_id")
 def company_chat(company_id: str):
-    """
-    Company-specific agent chat endpoint with optional TTS audio synthesis.
-    Used by Dashboard Test Agent Playground and Customer Chat.
-    """
-    from app.services.audio_service import audio_service
+    from app.api.chat import chat_turn
+    return chat_turn(company_id)
 
-    data = request.get_json() or {}
-    message = data.get("message", "").strip()
-    agent_id = data.get("agent_id")
-    conversation_id = data.get("conversation_id")
-    channel = data.get("channel", "web_text")
-    want_audio = data.get("synthesize_audio", False)
 
-    if not message:
-        return jsonify({"error": "Message cannot be empty."}), 400
+@agent_bp.route("/companies/<company_id>/conversations/<thread_id>", methods=["GET", "DELETE"])
+@require_auth
+@require_company_access()
+def conversation(company_id, thread_id):
+    from app.api.chat import close_thread, read_thread
+    if request.method == "DELETE":
+        return close_thread(company_id, thread_id)
+    return read_thread(company_id, thread_id)
 
-    user_id = getattr(g, "user", {}).get("uid")
-
-    agent_request = AgentRequest(
-        company_id=company_id,
-        agent_id=agent_id,
-        message=message,
-        conversation_id=conversation_id,
-        user_id=user_id,
-        channel=channel,
-        metadata={"client": "dashboard_chat"}
-    )
-
-    response = agent_orchestrator.process(agent_request)
-
-    audio_url = None
-    if want_audio and response.text:
-        base_url = request.host_url.rstrip("/")
-        if request.headers.get("X-Forwarded-Proto") == "https" or "onrender.com" in request.host:
-            base_url = base_url.replace("http://", "https://")
-        audio_url = audio_service.synthesize_speech_url(
-            text=response.text,
-            base_url=base_url
-        )
-
-    return jsonify({
-        "response": response.text,
-        "audio_url": audio_url,
-        "conversation_id": response.conversation_id,
-        "tool_calls": response.tool_calls,
-        "sources": response.sources,
-        "should_escalate": response.should_escalate,
-        "latency_ms": response.latency_ms
-    }), 200
 
 # ----------------- MULTI-AGENT STUDIO ROUTES -----------------
 @agent_bp.route("/companies/<company_id>/agents", methods=["GET"])
@@ -116,7 +49,7 @@ def list_company_agents(company_id: str):
 @require_company_access("company_id")
 def create_company_agent(company_id: str):
     from app.services.company_service import company_service
-    from app.api.billing_routes import PLAN_QUOTAS
+    from app.api.billing_routes import subscription
 
     data = request.get_json() or {}
     name = data.get("agent_name", "").strip()
@@ -125,9 +58,7 @@ def create_company_agent(company_id: str):
 
     # Quota check
     existing_agents = company_service.list_agents(company_id)
-    sub = company_service._companies_mem.get(company_id, {}).get("subscription", {})
-    plan_id = sub.get("plan_id", "growth")
-    quota = PLAN_QUOTAS.get(plan_id, PLAN_QUOTAS["growth"])
+    _, _, quota = subscription(company_id)
 
     if len(existing_agents) >= quota["max_agents"]:
         return jsonify({
@@ -206,3 +137,28 @@ def preview_voice(company_id: str):
         "voice_model": voice_model,
         "provider": provider
     }), 200
+
+
+@agent_bp.post("/public/<company_id>/chat")
+def widget_chat(company_id):
+    """Public chat is opt-in. No member credentials, tool execution or raw sources."""
+    import os
+    from itsdangerous import BadData, URLSafeTimedSerializer
+
+    secret = os.getenv("WIDGET_SESSION_SECRET")
+    if not secret or company_id not in os.getenv("PUBLIC_WIDGET_COMPANIES", "").split(","):
+        return jsonify(error="Widget not enabled"), 404
+    data = request.get_json()
+    message = data.get("message")
+    if not isinstance(message, str) or not 1 <= len(message.strip()) <= 2000:
+        return jsonify(error="Invalid message"), 400
+    signer = URLSafeTimedSerializer(secret, salt="widget:" + company_id)
+    try:
+        conversation = signer.loads(data["session"], max_age=1800) if data.get("session") else None
+    except BadData:
+        return jsonify(error="Session expired"), 401
+    response = agent_orchestrator.process(AgentRequest(
+        company_id=company_id, message=message, conversation_id=conversation,
+        channel="web_widget", agent_id=data.get("agent_id")
+    ))
+    return jsonify(response=response.text, session=signer.dumps(response.conversation_id))

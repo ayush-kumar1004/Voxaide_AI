@@ -48,7 +48,7 @@ def create_appointment(company_id: str):
             customer_phone=customer_phone,
             date_str=date_str,
             time_str=time_str,
-            duration_minutes=int(data.get("duration_minutes", 30)),
+            duration_minutes=data.get("duration_minutes", 30),
             service=data.get("service", "General Consultation"),
             customer_email=data.get("customer_email"),
             notes=data.get("notes")
@@ -61,7 +61,7 @@ def create_appointment(company_id: str):
         return jsonify({"error": str(ve)}), 400
     except Exception as e:
         logger.error("Appointment creation failed", error=str(e), company_id=company_id)
-        return jsonify({"error": f"Failed to book appointment: {str(e)}"}), 500
+        return jsonify({"error": "Appointment storage unavailable"}), 500
 
 @appointment_bp.route("/<company_id>/appointments/<appointment_id>", methods=["GET"])
 @require_auth
@@ -101,7 +101,7 @@ def reschedule_appointment(company_id: str, appointment_id: str):
         return jsonify({"error": str(ve)}), 400
     except Exception as e:
         logger.error("Reschedule failed", error=str(e), appointment_id=appointment_id)
-        return jsonify({"error": f"Failed to reschedule: {str(e)}"}), 500
+        return jsonify({"error": "Appointment storage unavailable"}), 500
 
 @appointment_bp.route("/<company_id>/appointments/<appointment_id>/cancel", methods=["POST"])
 @require_auth
@@ -125,7 +125,7 @@ def cancel_appointment(company_id: str, appointment_id: str):
         return jsonify({"error": str(ve)}), 400
     except Exception as e:
         logger.error("Cancellation failed", error=str(e), appointment_id=appointment_id)
-        return jsonify({"error": f"Failed to cancel: {str(e)}"}), 500
+        return jsonify({"error": "Appointment storage unavailable"}), 500
 
 @appointment_bp.route("/<company_id>/escalations", methods=["GET"])
 @require_auth

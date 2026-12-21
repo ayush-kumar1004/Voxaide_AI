@@ -1,58 +1,29 @@
-import os
+import re
 from functools import wraps
 from flask import request, jsonify, g
 from firebase_admin import auth as firebase_auth
 from app.core.logging import logger
 
 def require_auth(f):
-    """
-    Middleware decorator that verifies Firebase ID tokens from the Authorization header.
-    Attaches authenticated user data to `g.user` (or `request.user`).
-    Supports mock/test bypass when APP_ENV == 'testing' or X-Test-User-Id is provided in tests.
-    """
+    """Accept only a verified Firebase ID token. Tests stub the SDK instead."""
     @wraps(f)
     def decorated_function(*args, **kwargs):
         if request.method == "OPTIONS":
-            return jsonify({"status": "ok"}), 200
-
-        auth_header = request.headers.get("Authorization", "")
-        test_user_id = request.headers.get("X-Test-User-Id")
-
-        # Allow test token bypass in automated unit tests
-        if os.environ.get("APP_ENV") == "testing" and test_user_id:
-            g.user = {
-                "uid": test_user_id,
-                "email": request.headers.get("X-Test-User-Email", f"{test_user_id}@example.com")
-            }
-            return f(*args, **kwargs)
-
-        if not auth_header.startswith("Bearer "):
-            logger.warning("Unauthorized request: missing or invalid Bearer token header", path=request.path)
-            return jsonify({"error": "Unauthorized. Missing or invalid Bearer token."}), 401
-
-        token = auth_header.split("Bearer ")[1].strip()
-
-        # Allow dev / local evaluation tokens (e.g., Bearer dev_token_<company_id>)
-        if token.startswith("dev_token_") or (test_user_id and os.environ.get("APP_ENV") != "production"):
-            target_tenant = token.replace("dev_token_", "") if token.startswith("dev_token_") else ""
-            uid = test_user_id or f"user_{target_tenant}"
-            g.user = {
-                "uid": uid,
-                "email": request.headers.get("X-Test-User-Email", f"{uid}@example.com"),
-                "name": f"Developer ({uid})"
-            }
-            return f(*args, **kwargs)
-
+            return "", 204
+        scheme, _, token = request.headers.get("Authorization", "").partition(" ")
+        if scheme.lower() != "bearer" or not token.strip():
+            return jsonify({"error": "Sign in required"}), 401
         try:
-            decoded_token = firebase_auth.verify_id_token(token)
+            decoded_token = firebase_auth.verify_id_token(token.strip(), check_revoked=True)
             g.user = {
-                "uid": decoded_token.get("uid"),
+                "uid": decoded_token["uid"],
+                "admin": decoded_token.get("admin") is True,
                 "email": decoded_token.get("email"),
                 "name": decoded_token.get("name", "")
             }
-        except Exception as e:
-            logger.error("Token verification failed", error=str(e), path=request.path)
-            return jsonify({"error": "Unauthorized. Invalid or expired token.", "detail": str(e)}), 401
+        except Exception:
+            logger.error("Token verification failed", path=request.path)
+            return jsonify({"error": "Unauthorized. Invalid or expired token."}), 401
 
         return f(*args, **kwargs)
     return decorated_function
@@ -76,17 +47,20 @@ def require_company_access(company_id_param_name: str = "company_id"):
 
             # Extract company_id from kwargs, request.json, or request.args
             company_id = kwargs.get(company_id_param_name)
-            if not company_id and request.is_json and request.json:
+            if not company_id and request.is_json and isinstance(request.json, dict):
                 company_id = request.json.get(company_id_param_name)
             if not company_id:
-                company_id = request.args.get(company_id_param_name)
+                company_id = request.form.get(company_id_param_name) or request.args.get(company_id_param_name)
 
-            if not company_id:
+            if not isinstance(company_id, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", company_id):
                 return jsonify({"error": f"Missing required parameter '{company_id_param_name}'."}), 400
 
             # Verify membership
-            has_access = company_service.verify_user_access(user["uid"], company_id)
-            if not has_access:
+            member = company_service.membership(user["uid"], company_id)
+            role = member.get("role") if member else None
+            if role not in ("owner", "admin", "agent", "viewer") or (
+                role == "viewer" and request.method not in ("GET", "HEAD")
+            ) or (request.blueprint == "connector_bp" and role not in ("owner", "admin")):
                 logger.warning(
                     "Tenant isolation breach prevented: user lacks membership in requested company",
                     user_id=user["uid"],
@@ -97,6 +71,7 @@ def require_company_access(company_id_param_name: str = "company_id"):
                     "code": "TENANT_ACCESS_DENIED"
                 }), 403
 
+            g.company_role = role
             g.company_id = company_id
             return f(*args, **kwargs)
         return decorated_function

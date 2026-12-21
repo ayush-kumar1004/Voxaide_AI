@@ -17,7 +17,7 @@ class ChromaVectorStore(VectorStore):
         collection_name: str = "voxaide_knowledge"
     ):
         base_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-        self.persist_directory = persist_directory or os.path.join(base_dir, "data", "chroma")
+        self.persist_directory = persist_directory or os.getenv("CHROMA_DIRECTORY") or os.path.join(base_dir, "data", "chroma")
         os.makedirs(self.persist_directory, exist_ok=True)
 
         self.client = chromadb.PersistentClient(

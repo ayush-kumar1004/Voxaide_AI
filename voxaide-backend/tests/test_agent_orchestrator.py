@@ -143,8 +143,7 @@ def test_api_test_agent_endpoint(client, test_company):
     user_id = test_company["user_id"]
 
     headers = {
-        "Authorization": "Bearer mock_token",
-        "X-Test-User-Id": user_id
+        "Authorization": "Bearer fixture:" + user_id
     }
 
     # Valid request
@@ -160,8 +159,7 @@ def test_api_test_agent_endpoint(client, test_company):
 
     # Unauthorized access (User B attempting to test Company A)
     unauth_headers = {
-        "Authorization": "Bearer mock_token",
-        "X-Test-User-Id": "intruder_user_999"
+        "Authorization": "Bearer fixture:" + "intruder_user_999"
     }
 
     unauth_res = client.post("/api/agent/test", headers=unauth_headers, json={

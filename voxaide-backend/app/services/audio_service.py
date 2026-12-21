@@ -1,11 +1,31 @@
+import secrets
+from itsdangerous import BadData, URLSafeTimedSerializer
 import os
 import uuid
+import time
+import re
+from pathlib import Path
 import requests
 from typing import Optional
 from app.core.logging import logger
 
 BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 DEFAULT_STATIC_AUDIO_DIR = os.path.join(BASE_DIR, "static", "audio")
+
+_links = URLSafeTimedSerializer(os.getenv("AUDIO_LINK_SECRET") or secrets.token_urlsafe(32),
+                                salt="audio-playback")
+
+
+def playback_url(base_url, filename):
+    return f"{base_url.rstrip('/')}/static/audio/{filename}?token={_links.dumps(filename)}"
+
+
+def valid_playback(filename, token):
+    try:
+        return _links.loads(token, max_age=900) == filename
+    except BadData:
+        return False
+
 
 class AudioService:
     """
@@ -16,6 +36,18 @@ class AudioService:
     def __init__(self, static_audio_dir: Optional[str] = None):
         self.static_audio_dir = static_audio_dir or DEFAULT_STATIC_AUDIO_DIR
         os.makedirs(self.static_audio_dir, exist_ok=True)
+
+    def purge_expired(self):
+        """Only prune Voxaide playback files older than their signed link and grace period."""
+        cutoff = time.time() - 1800
+        for entry in Path(self.static_audio_dir).glob("speech_*.mp3"):
+            if not re.fullmatch(r"speech_[0-9a-f]{32}\.mp3", entry.name):
+                continue
+            try:
+                if not entry.is_symlink() and entry.is_file() and entry.stat().st_mtime < cutoff:
+                    entry.unlink()
+            except OSError:
+                logger.warning("Expired playback file could not be removed")
 
     def synthesize_to_file(
         self,
@@ -33,7 +65,8 @@ class AudioService:
         if not text or not text.strip():
             return None
 
-        clean_filename = filename or f"speech_{uuid.uuid4().hex[:12]}.mp3"
+        self.purge_expired()
+        clean_filename = filename or f"speech_{uuid.uuid4().hex}.mp3"
         filepath = os.path.join(self.static_audio_dir, clean_filename)
 
         # 1. ElevenLabs Voice Cloning (if provider is elevenlabs, or custom keys passed, or env set)
@@ -82,7 +115,7 @@ class AudioService:
 
             async def run_edge_tts():
                 communicate = edge_tts.Communicate(text, edge_voice)
-                await communicate.save(filepath)
+                await asyncio.wait_for(communicate.save(filepath), timeout=15)
 
             asyncio.run(run_edge_tts())
             if os.path.exists(filepath) and os.path.getsize(filepath) > 0:
@@ -93,7 +126,7 @@ class AudioService:
         # 3. Secondary fallback to gTTS
         try:
             from gtts import gTTS
-            tts = gTTS(text=text, lang=lang_code)
+            tts = gTTS(text=text, lang=lang_code, timeout=10)
             tts.save(filepath)
             return filepath
         except Exception as e:
@@ -125,7 +158,7 @@ class AudioService:
 
         filename = os.path.basename(filepath)
         clean_base = base_url.rstrip("/") if base_url else ""
-        return f"{clean_base}/static/audio/{filename}"
+        return playback_url(clean_base, filename)
 
     def generate_preview(
         self,

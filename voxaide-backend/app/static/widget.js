@@ -18,12 +18,13 @@
   var companyId = (currentScript && currentScript.getAttribute('data-company-id')) || 'demo_company';
   var agentId = (currentScript && currentScript.getAttribute('data-agent-id')) || 'agent_support_01';
   var themeColor = (currentScript && currentScript.getAttribute('data-theme')) || '#2563EB';
+  if (!/^#[0-9a-f]{6}$/i.test(themeColor)) themeColor = '#2563EB';
   var widgetTitle = (currentScript && currentScript.getAttribute('data-title')) || 'VoxAide Support';
   var apiUrl = (currentScript && currentScript.getAttribute('data-api-url')) || 'https://voxaide-ai.onrender.com';
 
   var isChatOpen = false;
   var isSpeaking = false;
-  var conversationId = 'conv_' + Math.random().toString(36).substring(2, 10);
+  var conversationId = null;
 
   // 2. Inject CSS Styles
   var style = document.createElement('style');
@@ -218,7 +219,7 @@
       <div class="title-area">
         <div class="avatar">🤖</div>
         <div>
-          <div style="font-weight: 600; font-size: 14px;">${widgetTitle}</div>
+          <div class="voxaide-title" style="font-weight: 600; font-size: 14px;"></div>
           <div class="status"><span class="status-dot"></span> Online • AI Voice Ready</div>
         </div>
       </div>
@@ -236,6 +237,7 @@
   `;
 
   document.body.appendChild(bubbleBtn);
+  windowDiv.querySelector('.voxaide-title').textContent = widgetTitle;
   document.body.appendChild(windowDiv);
 
   // 4. Attach Event Handlers
@@ -279,29 +281,28 @@
     inputEl.value = '';
 
     // Send to VoxAide Agent API
-    var endpoint = apiUrl + '/api/agent/companies/' + companyId + '/agent/chat';
+    var endpoint = apiUrl + '/api/agent/public/' + encodeURIComponent(companyId) + '/chat';
     fetch(endpoint, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'Authorization': 'Bearer dev_token_' + companyId,
-        'X-Company-ID': companyId
       },
       body: JSON.stringify({
         message: text,
         agent_id: agentId,
-        conversation_id: conversationId,
+        session: conversationId,
         channel: 'web_widget'
       })
     })
-    .then(function (res) { return res.json(); })
+    .then(function (res) { if (!res.ok) throw new Error(); return res.json(); })
     .then(function (data) {
+      conversationId = data.session;
       var botReply = data.response || 'I have recorded your request.';
       addMessage(botReply, 'bot');
       speakText(botReply);
     })
     .catch(function () {
-      addMessage('Thank you for reaching out! Our team has received your message and will follow up shortly.', 'bot');
+      addMessage('Support is unavailable. Please try again later.', 'bot');
     });
   }
 

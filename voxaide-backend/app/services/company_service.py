@@ -1,3 +1,4 @@
+import os
 import re
 import uuid
 from typing import Optional, List, Dict, Any
@@ -14,7 +15,8 @@ class CompanyService:
         self._members_mem: Dict[str, Dict[str, Any]] = {}
         self._configs_mem: Dict[str, Dict[str, Any]] = {}
         self._agents_mem: Dict[str, Dict[str, Dict[str, Any]]] = {}
-        self._seed_defaults()
+        if os.getenv("APP_ENV") == "testing":
+            self._seed_defaults()
 
     def _seed_defaults(self):
         demo_id = "demo_company"
@@ -35,6 +37,7 @@ class CompanyService:
             owner_user_id=demo_user
         )
         self._companies_mem[demo_id] = demo_comp.model_dump()
+        self._companies_mem[demo_id]["subscription"] = {"plan_id": "growth", "status": "active"}
         self._members_mem[f"{demo_id}_{demo_user}"] = {
             "company_id": demo_id,
             "user_id": demo_user,
@@ -89,9 +92,10 @@ class CompanyService:
         industry: Optional[str] = "General",
         phone_number: Optional[str] = None,
         timezone: str = "Asia/Kolkata",
-        business_hours: Optional[Dict[str, str]] = None
+        business_hours: Optional[Dict[str, str]] = None,
+        workspace_id: Optional[str] = None
     ) -> Company:
-        company_id = f"cmp_{uuid.uuid4().hex[:8]}"
+        company_id = workspace_id or f"cmp_{uuid.uuid4().hex}"
         company_slug = slug or self._generate_slug(name)
 
         company = Company(
@@ -124,17 +128,15 @@ class CompanyService:
 
         db = get_firestore_client()
         if db:
-            try:
-                db.collection("companies").document(company_id).set(company.model_dump())
-                member_doc_id = f"{company_id}_{owner_user_id}"
-                db.collection("company_members").document(member_doc_id).set({
-                    "company_id": company_id,
-                    "user_id": owner_user_id,
-                    "role": "owner"
-                })
-                db.collection("agent_configs").document(company_id).set(agent_config.model_dump())
-            except Exception as e:
-                logger.error("Error writing company to Firestore", error=str(e))
+            batch = db.batch()
+            batch.create(db.collection("companies").document(company_id), company.model_dump())
+            batch.create(db.collection("company_members").document(f"{company_id}_{owner_user_id}"), {
+                "company_id": company_id, "user_id": owner_user_id, "role": "owner"
+            })
+            batch.create(db.collection("agent_configs").document(company_id), agent_config.model_dump())
+            batch.commit()
+        elif os.getenv("APP_ENV") != "testing":
+            raise RuntimeError("Workspace storage unavailable")
 
         # Always update memory fallback
         self._companies_mem[company_id] = company.model_dump()
@@ -155,47 +157,38 @@ class CompanyService:
                 doc = db.collection("companies").document(company_id).get()
                 if doc.exists:
                     return Company(**doc.to_dict())
+                return None
             except Exception as e:
                 logger.error("Error fetching company from Firestore", error=str(e), company_id=company_id)
+                return None
 
         if company_id in self._companies_mem:
             return Company(**self._companies_mem[company_id])
         
-        # Auto-provision on-demand sandbox company for any new tenant ID
-        auto_comp = Company(
-            id=company_id,
-            name=f"{company_id.replace('_', ' ').replace('-', ' ').title()} Support",
-            slug=company_id.replace('_', '-'),
-            description=f"AI Voice and Customer Support for {company_id}.",
-            industry="Technology",
-            owner_user_id=f"user_{company_id}",
-            status="active"
-        )
-        self._companies_mem[company_id] = auto_comp.model_dump()
-        self._members_mem[f"{company_id}_user_{company_id}"] = {
-            "company_id": company_id,
-            "user_id": f"user_{company_id}",
-            "role": "owner"
-        }
-        return auto_comp
+        return None
 
-    def verify_user_access(self, user_id: str, company_id: str) -> bool:
-        """Enforces tenant isolation by checking if user_id is a verified member of company_id."""
-        if user_id == f"user_{company_id}":
-            return True
-
+    def membership(self, user_id: str, company_id: str):
+        key = f"{company_id}_{user_id}"
         db = get_firestore_client()
         if db:
             try:
-                member_doc_id = f"{company_id}_{user_id}"
-                doc = db.collection("company_members").document(member_doc_id).get()
-                if doc.exists:
-                    return True
-            except Exception as e:
-                logger.error("Error checking company membership in Firestore", error=str(e))
+                member = db.collection("company_members").document(key).get().to_dict()
+            except Exception:
+                logger.error("Membership lookup failed")
+                return None
+        elif os.getenv("APP_ENV") == "testing":
+            member = self._members_mem.get(key)
+        else:
+            return None
+        if (member and member.get("company_id") == company_id
+                and member.get("user_id") == user_id
+                and member.get("status", "active") == "active"):
+            company = self.get_company(company_id)
+            return member if company and company.status == "active" else None
+        return None
 
-        member_key = f"{company_id}_{user_id}"
-        return member_key in self._members_mem
+    def verify_user_access(self, user_id: str, company_id: str) -> bool:
+        return self.membership(user_id, company_id) is not None
 
     def add_member(self, company_id: str, user_id: str, role: str = "agent"):
         db = get_firestore_client()

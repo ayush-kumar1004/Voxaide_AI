@@ -1,0 +1,38 @@
+name: Release checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: voxaide-backend/requirements.lock
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - run: npm ci
+      - run: npm run lint && npm run typecheck && npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:chat
+      - run: npm run test:build
+      - run: python -m pip install -r voxaide-backend/requirements.lock pytest
+      - run: python -m pip check && python -m pytest voxaide-backend/tests -q
+      - name: Verify production entry point with isolated storage
+        working-directory: voxaide-backend
+        run: APP_ENV=testing CHROMA_DIRECTORY="$RUNNER_TEMP/chroma" gunicorn --check-config app:app
+      - name: Verify rules, transactions and local PostgreSQL
+        run: |
+          export PG_BIN="$(pg_config --bindir)"
+          test -x "$PG_BIN/initdb"
+          npx --yes firebase-tools@14.11.2 emulators:exec --only firestore --project demo-voxaide "node tests/firestore.mjs && python tests/workspace_emulator.py && python tests/postgres_integration.py"

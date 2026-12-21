@@ -60,8 +60,7 @@ def test_authenticated_user_can_access_their_company(client, setup_tenants):
     user_a = setup_tenants["user_a"]
 
     headers = {
-        "Authorization": "Bearer mock_token",
-        "X-Test-User-Id": user_a
+        "Authorization": "Bearer fixture:" + user_a
     }
     res = client.get(f"/api/companies/{comp_a_id}", headers=headers)
     assert res.status_code == 200
@@ -75,8 +74,7 @@ def test_unauthorized_user_cannot_access_another_company(client, setup_tenants):
     user_b = setup_tenants["user_b"]
 
     headers = {
-        "Authorization": "Bearer mock_token",
-        "X-Test-User-Id": user_b
+        "Authorization": "Bearer fixture:" + user_b
     }
     res = client.get(f"/api/companies/{comp_a_id}", headers=headers)
     assert res.status_code == 403

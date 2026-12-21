@@ -1,21 +1,23 @@
-import { useState, useEffect, useRef } from "react";
+import { LookupForm, OutboundCall } from "@/components/BusinessActions";
+import { apiFetch, apiBaseUrl } from "@/services/api";
+import { useState, useEffect, useCallback, useRef } from "react";
 import Navigation from "@/components/Navigation";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { 
-  Upload, 
-  FileText, 
-  BarChart3, 
-  MessageSquare, 
-  Users, 
-  Settings, 
-  Trash2, 
-  Search, 
-  RefreshCw, 
-  CheckCircle2, 
+import {
+  Upload,
+  FileText,
+  BarChart3,
+  MessageSquare,
+  Users,
+  Settings,
+  Trash2,
+  Search,
+  RefreshCw,
+  CheckCircle2,
   AlertCircle,
   Building2,
   FileSpreadsheet,
@@ -54,7 +56,7 @@ interface KnowledgeDoc {
   status: string;
   chunk_count: number;
   uploaded_at: string;
-  metadata?: Record<string, any>;
+  metadata?: Record<string, unknown>;
 }
 
 interface AppointmentItem {
@@ -112,43 +114,33 @@ interface ChatMessage {
   role: "user" | "assistant";
   content: string;
   sources?: Array<{ document_name: string; relevance_score: number; chunk_id: string }>;
-  tools?: Array<{ name: string; result: any }>;
+  tools?: Array<{ name: string; result: unknown }>;
   latency_ms?: number;
 }
 
-const Dashboard = () => {
-  const [companyId, setCompanyId] = useState<string>(() => {
-    try {
-      const userStr = localStorage.getItem('user');
-      if (userStr) {
-        const user = JSON.parse(userStr);
-        if (user.company) {
-          return user.company.toLowerCase().replace(/[^a-z0-9_-]/g, '_');
-        }
-      }
-    } catch (e) {}
-    return "demo_company";
-  });
-
+const Dashboard = ({ companyId }: { companyId: string }) => {
   // State
   const [documents, setDocuments] = useState<KnowledgeDoc[]>([]);
   const [appointments, setAppointments] = useState<AppointmentItem[]>([]);
   const [conversations, setConversations] = useState<ConversationItem[]>([]);
   const [callLogs, setCallLogs] = useState<CallLogItem[]>([]);
   const [analytics, setAnalytics] = useState<AnalyticsData | null>(null);
-  
+
   const [isLoadingDocs, setIsLoadingDocs] = useState<boolean>(false);
   const [isUploading, setIsUploading] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>("");
-  const [searchResults, setSearchResults] = useState<any[]>([]);
+  const [searchResults, setSearchResults] = useState<unknown[]>([]);
   const [isSearching, setIsSearching] = useState<boolean>(false);
-  
+
   // Phone registration
   const [newPhoneNumber, setNewPhoneNumber] = useState<string>("");
   const [newPhoneLabel, setNewPhoneLabel] = useState<string>("Main Support Line");
-  const [phoneNumbers, setPhoneNumbers] = useState<any[]>([]);
+  const [destinations, setDestinations] = useState<string[]>([]);
+  const [phoneNumbers, setPhoneNumbers] = useState<{id:string; phone_number:string; label:string; provider:string}[]>([]);
 
   // Test Agent Chat
+  const [actionId, setActionId] = useState<string>();
+  const chatThread = useRef<string>();
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([
     {
       id: "intro",
@@ -163,22 +155,11 @@ const Dashboard = () => {
   const chatEndRef = useRef<HTMLDivElement | null>(null);
   const { toast } = useToast();
 
-  const isLocal = typeof window !== "undefined" && (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1");
-  const apiBaseUrl = (import.meta as any).env?.VITE_API_URL || (isLocal ? "http://localhost:5000" : "https://voxaide-ai.onrender.com");
-
-  const getHeaders = (targetCompany = companyId) => ({
-    "Authorization": `Bearer dev_token_${targetCompany}`,
-    "X-Company-ID": targetCompany,
-    "X-Test-User-Id": `user_${targetCompany}`,
-  });
-
   // Data Loaders
-  const loadDocuments = async (targetCompany = companyId) => {
+  const loadDocuments = useCallback(async (targetCompany = companyId) => {
     setIsLoadingDocs(true);
     try {
-      const res = await fetch(`${apiBaseUrl}/api/companies/${targetCompany}/knowledge/documents`, {
-        headers: getHeaders(targetCompany)
-      });
+      const res = await apiFetch(`${apiBaseUrl}/api/companies/${targetCompany}/knowledge/documents`);
       if (res.ok) {
         const data = await res.json();
         setDocuments(data.documents || []);
@@ -188,13 +169,11 @@ const Dashboard = () => {
     } finally {
       setIsLoadingDocs(false);
     }
-  };
+  }, [companyId]);
 
-  const loadAppointments = async (targetCompany = companyId) => {
+  const loadAppointments = useCallback(async (targetCompany = companyId) => {
     try {
-      const res = await fetch(`${apiBaseUrl}/api/companies/${targetCompany}/appointments`, {
-        headers: getHeaders(targetCompany)
-      });
+      const res = await apiFetch(`${apiBaseUrl}/api/companies/${targetCompany}/appointments`);
       if (res.ok) {
         const data = await res.json();
         setAppointments(data.appointments || []);
@@ -202,13 +181,11 @@ const Dashboard = () => {
     } catch (err) {
       console.error("Failed to load appointments", err);
     }
-  };
+  }, [companyId]);
 
-  const loadConversations = async (targetCompany = companyId) => {
+  const loadConversations = useCallback(async (targetCompany = companyId) => {
     try {
-      const res = await fetch(`${apiBaseUrl}/api/companies/${targetCompany}/conversations`, {
-        headers: getHeaders(targetCompany)
-      });
+      const res = await apiFetch(`${apiBaseUrl}/api/companies/${targetCompany}/conversations`);
       if (res.ok) {
         const data = await res.json();
         setConversations(data.conversations || []);
@@ -216,13 +193,11 @@ const Dashboard = () => {
     } catch (err) {
       console.error("Failed to load conversations", err);
     }
-  };
+  }, [companyId]);
 
-  const loadAnalytics = async (targetCompany = companyId) => {
+  const loadAnalytics = useCallback(async (targetCompany = companyId) => {
     try {
-      const res = await fetch(`${apiBaseUrl}/api/companies/${targetCompany}/analytics`, {
-        headers: getHeaders(targetCompany)
-      });
+      const res = await apiFetch(`${apiBaseUrl}/api/companies/${targetCompany}/analytics`);
       if (res.ok) {
         const data = await res.json();
         setAnalytics(data);
@@ -230,21 +205,18 @@ const Dashboard = () => {
     } catch (err) {
       console.error("Failed to load analytics", err);
     }
-  };
+  }, [companyId]);
 
-  const loadTelephony = async (targetCompany = companyId) => {
+  const loadTelephony = useCallback(async (targetCompany = companyId) => {
     try {
-      const res1 = await fetch(`${apiBaseUrl}/api/companies/${targetCompany}/phone-numbers`, {
-        headers: getHeaders(targetCompany)
-      });
+      const res1 = await apiFetch(`${apiBaseUrl}/api/companies/${targetCompany}/phone-numbers`);
       if (res1.ok) {
         const data1 = await res1.json();
         setPhoneNumbers(data1.phone_numbers || []);
+        setDestinations(data1.outbound_destinations || []);
       }
 
-      const res2 = await fetch(`${apiBaseUrl}/api/companies/${targetCompany}/call-logs`, {
-        headers: getHeaders(targetCompany)
-      });
+      const res2 = await apiFetch(`${apiBaseUrl}/api/companies/${targetCompany}/call-logs`);
       if (res2.ok) {
         const data2 = await res2.json();
         setCallLogs(data2.call_logs || []);
@@ -252,34 +224,33 @@ const Dashboard = () => {
     } catch (err) {
       console.error("Failed to load telephony data", err);
     }
-  };
+  }, [companyId]);
 
   // Database Connector State
   const [dbConfig, setDbConfig] = useState({
-    host: "localhost",
+    host: "",
     port: "5432",
-    dbname: "ecommerce_db",
-    user: "postgres",
+    dbname: "",
+    user: "",
     password: "",
-    sslmode: "prefer",
-    allowed_tables: ["orders", "products", "customers"]
+    sslmode: "verify-full",
+    allowed_tables: [] as string[]
   });
-  const [dbStatus, setDbStatus] = useState<{ connected: boolean; message?: string; tables?: string[] }>({
+  const [dbStatus, setDbStatus] = useState<{ connected: boolean; message?: string; tables?: string[]; schemas?: Record<string, string[]> }>({
     connected: false
   });
   const [isTestingDb, setIsTestingDb] = useState(false);
   const [isSavingDb, setIsSavingDb] = useState(false);
 
-  const loadDbConnector = async (targetCompany = companyId) => {
+  const loadDbConnector = useCallback(async (targetCompany = companyId) => {
     try {
-      const res = await fetch(`${apiBaseUrl}/api/companies/${targetCompany}/connectors/postgres`, {
-        headers: getHeaders(targetCompany)
-      });
+      const res = await apiFetch(`${apiBaseUrl}/api/companies/${targetCompany}/connectors/postgres`);
       if (res.ok) {
         const data = await res.json();
         if (data.connected && data.connector) {
           setDbStatus({
             connected: true,
+            schemas: data.connector.schemas,
             tables: data.connector.allowed_tables || []
           });
           setDbConfig(prev => ({
@@ -295,23 +266,20 @@ const Dashboard = () => {
     } catch (err) {
       console.warn("Could not load database connector", err);
     }
-  };
+  }, [companyId]);
 
   const handleTestDb = async () => {
     setIsTestingDb(true);
     try {
-      const res = await fetch(`${apiBaseUrl}/api/companies/${companyId}/connectors/postgres/test`, {
+      const res = await apiFetch(`${apiBaseUrl}/api/companies/${companyId}/connectors/postgres/test`, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...getHeaders(companyId)
-        },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify(dbConfig)
       });
       const data = await res.json();
       if (res.ok && data.success) {
         setDbStatus({
-          connected: true,
+          ...dbStatus,
           message: data.message,
           tables: data.tables || []
         });
@@ -340,23 +308,22 @@ const Dashboard = () => {
   const handleSaveDb = async () => {
     setIsSavingDb(true);
     try {
-      const res = await fetch(`${apiBaseUrl}/api/companies/${companyId}/connectors/postgres`, {
+      const res = await apiFetch(`${apiBaseUrl}/api/companies/${companyId}/connectors/postgres`, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...getHeaders(companyId)
-        },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify(dbConfig)
       });
       const data = await res.json();
       if (res.ok && data.success) {
         setDbStatus({
           connected: true,
+          schemas: data.connector?.schemas,
           tables: data.connector?.allowed_tables || dbConfig.allowed_tables
         });
+        setDbConfig(prev => ({ ...prev, password: "" }));
         toast({
           title: "Connector Saved",
-          description: "PostgreSQL database is now active and ready for AI agent queries."
+          description: "PostgreSQL database is now active and ready for approved lookups."
         });
       } else {
         toast({
@@ -377,7 +344,7 @@ const Dashboard = () => {
   };
 
   // Multi-Agent State
-  const [agents, setAgents] = useState<any[]>([]);
+  const [agents, setAgents] = useState<{agent_id:string; agent_name:string; role?:string; greeting?:string; status?:string; voice_model?:string; allowed_tables?:string[]}[]>([]);
   const [selectedAgentId, setSelectedAgentId] = useState<string>("agent_support_01");
   const [isCreatingAgent, setIsCreatingAgent] = useState(false);
   const [newAgent, setNewAgent] = useState({
@@ -394,22 +361,20 @@ const Dashboard = () => {
   const [widgetTitle, setWidgetTitle] = useState("VoxAide Support");
   const [copiedScript, setCopiedScript] = useState(false);
 
-  const loadAgents = async (targetCompany = companyId) => {
+  const loadAgents = useCallback(async (targetCompany = companyId) => {
     try {
-      const res = await fetch(`${apiBaseUrl}/api/agent/companies/${targetCompany}/agents`, {
-        headers: getHeaders(targetCompany)
-      });
+      const res = await apiFetch(`${apiBaseUrl}/api/agent/companies/${targetCompany}/agents`);
       if (res.ok) {
         const data = await res.json();
         setAgents(data.agents || []);
-        if (data.agents && data.agents.length > 0 && !selectedAgentId) {
-          setSelectedAgentId(data.agents[0].agent_id);
+        if (data.agents && data.agents.length > 0) {
+          setSelectedAgentId(current => data.agents.some((agent: {agent_id: string}) => agent.agent_id === current) ? current : data.agents[0].agent_id);
         }
       }
     } catch (err) {
       console.warn("Could not load agents", err);
     }
-  };
+  }, [companyId]);
 
   const handleCreateAgent = async () => {
     if (!newAgent.agent_name.trim()) {
@@ -418,9 +383,9 @@ const Dashboard = () => {
     }
     setIsCreatingAgent(true);
     try {
-      const res = await fetch(`${apiBaseUrl}/api/agent/companies/${companyId}/agents`, {
+      const res = await apiFetch(`${apiBaseUrl}/api/agent/companies/${companyId}/agents`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", ...getHeaders(companyId) },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify(newAgent)
       });
       const data = await res.json();
@@ -447,9 +412,9 @@ const Dashboard = () => {
 
   const handleDeleteAgent = async (agentId: string) => {
     try {
-      const res = await fetch(`${apiBaseUrl}/api/agent/companies/${companyId}/agents/${agentId}`, {
+      const res = await apiFetch(`${apiBaseUrl}/api/agent/companies/${companyId}/agents/${agentId}`, {
         method: "DELETE",
-        headers: getHeaders(companyId)
+
       });
       if (res.ok) {
         toast({ title: "Agent Deleted", description: "Removed agent from workspace." });
@@ -461,8 +426,10 @@ const Dashboard = () => {
     }
   };
 
+  const safeTitle = widgetTitle.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+
   const copyWidgetScript = () => {
-    const scriptTag = `<script src="${apiBaseUrl}/widget.js" data-company-id="${companyId}" data-agent-id="${selectedAgentId || 'agent_support_01'}" data-theme="${widgetTheme}" data-title="${widgetTitle}" async></script>`;
+    const scriptTag = `<script src="${apiBaseUrl}/widget.js" data-company-id="${companyId}" data-agent-id="${selectedAgentId || 'agent_support_01'}" data-theme="${widgetTheme}" data-title="${safeTitle}" async></script>`;
     navigator.clipboard.writeText(scriptTag);
     setCopiedScript(true);
     toast({ title: "Snippet Copied!", description: "Paste this code into any website before </body>." });
@@ -470,11 +437,11 @@ const Dashboard = () => {
   };
 
   // Phase 3: Quota Data State
-  const [quotaData, setQuotaData] = useState<any>(null);
+  const [quotaData, setQuotaData] = useState<{plan_name:string; quotas:Record<string, number>} | null>(null);
 
-  const loadQuota = async (targetCompany = companyId) => {
+  const loadQuota = useCallback(async (targetCompany = companyId) => {
     try {
-      const res = await fetch(`${apiBaseUrl}/api/billing/companies/${targetCompany}/quota`);
+      const res = await apiFetch(`${apiBaseUrl}/api/billing/companies/${targetCompany}/quota`);
       if (res.ok) {
         const data = await res.json();
         setQuotaData(data);
@@ -482,7 +449,7 @@ const Dashboard = () => {
     } catch (err) {
       console.warn("Could not load quota data", err);
     }
-  };
+  }, [companyId]);
 
   // Phase 3: Custom Brand Voice Preview State
   const [voiceProvider, setVoiceProvider] = useState<"edge-tts" | "elevenlabs">("edge-tts");
@@ -493,12 +460,9 @@ const Dashboard = () => {
   const handlePreviewVoice = async () => {
     try {
       setIsPreviewLoading(true);
-      const res = await fetch(`${apiBaseUrl}/api/agent/companies/${companyId}/voice/preview`, {
+      const res = await apiFetch(`${apiBaseUrl}/api/agent/companies/${companyId}/voice/preview`, {
         method: "POST",
-        headers: {
-          ...getHeaders(companyId),
-          "Content-Type": "application/json"
-        },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           text: newAgent.greeting || "Hello! This is a preview of your AI voice agent on VoxAide.",
           voice_model: newAgent.voice_model || "en-US-JennyNeural",
@@ -521,8 +485,8 @@ const Dashboard = () => {
       } else {
         toast({ title: "Preview Failed", description: data.error || "Could not synthesize preview.", variant: "destructive" });
       }
-    } catch (e: any) {
-      toast({ title: "Preview Failed", description: e.message || "Failed to reach voice engine.", variant: "destructive" });
+    } catch (e) {
+      toast({ title: "Preview Failed", description: (e instanceof Error ? e.message : "") || "Failed to reach voice engine.", variant: "destructive" });
     } finally {
       setIsPreviewLoading(false);
     }
@@ -538,7 +502,7 @@ const Dashboard = () => {
   const [isSimSpeaking, setIsSimSpeaking] = useState<boolean>(false);
 
   useEffect(() => {
-    let interval: any = null;
+    let interval: ReturnType<typeof setInterval> | undefined;
     if (isSimCallActive) {
       interval = setInterval(() => {
         setSimCallTimer(prev => prev + 1);
@@ -564,9 +528,9 @@ const Dashboard = () => {
 
     try {
       setIsSimSpeaking(true);
-      const res = await fetch(`${apiBaseUrl}/api/agent/companies/${companyId}/voice/preview`, {
+      const res = await apiFetch(`${apiBaseUrl}/api/agent/companies/${companyId}/voice/preview`, {
         method: "POST",
-        headers: { ...getHeaders(companyId), "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ text: greetingText, voice_model: "en-US-JennyNeural", provider: "edge-tts" })
       });
       const data = await res.json();
@@ -598,12 +562,9 @@ const Dashboard = () => {
     setIsSimSpeaking(true);
 
     try {
-      const res = await fetch(`${apiBaseUrl}/api/companies/${companyId}/telephony/simulate-call`, {
+      const res = await apiFetch(`${apiBaseUrl}/api/companies/${companyId}/telephony/simulate-call`, {
         method: "POST",
-        headers: {
-          ...getHeaders(companyId),
-          "Content-Type": "application/json"
-        },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           message: messageToSend,
           caller_phone: simCallerNumber,
@@ -641,9 +602,9 @@ const Dashboard = () => {
         setIsSimSpeaking(false);
         toast({ title: "Call Error", description: data.error || "Failed to process call turn.", variant: "destructive" });
       }
-    } catch (err: any) {
+    } catch (err) {
       setIsSimSpeaking(false);
-      toast({ title: "Call Error", description: err.message, variant: "destructive" });
+      toast({ title: "Call Error", description: (err instanceof Error ? err.message : ""), variant: "destructive" });
     }
   };
 
@@ -654,7 +615,7 @@ const Dashboard = () => {
     loadQuota(companyId);
   };
 
-  const refreshAll = (targetCompany = companyId) => {
+  const refreshAll = useCallback((targetCompany = companyId) => {
     loadDocuments(targetCompany);
     loadAppointments(targetCompany);
     loadConversations(targetCompany);
@@ -663,11 +624,11 @@ const Dashboard = () => {
     loadDbConnector(targetCompany);
     loadAgents(targetCompany);
     loadQuota(targetCompany);
-  };
+  }, [companyId, loadDocuments, loadAppointments, loadConversations, loadAnalytics, loadTelephony, loadDbConnector, loadAgents, loadQuota]);
 
   useEffect(() => {
     refreshAll(companyId);
-  }, [companyId]);
+  }, [companyId, refreshAll]);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -694,13 +655,8 @@ const Dashboard = () => {
     formData.append("file", file);
 
     try {
-      const res = await fetch(`${apiBaseUrl}/api/companies/${companyId}/knowledge/upload`, {
+      const res = await apiFetch(`${apiBaseUrl}/api/companies/${companyId}/knowledge/upload`, {
         method: "POST",
-        headers: {
-          "Authorization": `Bearer dev_token_${companyId}`,
-          "X-Company-ID": companyId,
-          "X-Test-User-Id": `user_${companyId}`,
-        },
         body: formData
       });
 
@@ -719,10 +675,10 @@ const Dashboard = () => {
           variant: "destructive"
         });
       }
-    } catch (err: any) {
+    } catch (err) {
       toast({
         title: "Upload Error",
-        description: err?.message || "Could not connect to backend server.",
+        description: (err instanceof Error ? err.message : "") || "Could not connect to backend server.",
         variant: "destructive"
       });
     } finally {
@@ -735,9 +691,8 @@ const Dashboard = () => {
 
   const deleteFile = async (id: string, name: string) => {
     try {
-      const res = await fetch(`${apiBaseUrl}/api/companies/${companyId}/knowledge/documents/${id}`, {
+      const res = await apiFetch(`${apiBaseUrl}/api/companies/${companyId}/knowledge/documents/${id}`, {
         method: "DELETE",
-        headers: getHeaders()
       });
 
       if (res.ok) {
@@ -755,12 +710,9 @@ const Dashboard = () => {
 
   const cancelAppointment = async (apptId: string) => {
     try {
-      const res = await fetch(`${apiBaseUrl}/api/companies/${companyId}/appointments/${apptId}/cancel`, {
+      const res = await apiFetch(`${apiBaseUrl}/api/companies/${companyId}/appointments/${apptId}/cancel`, {
         method: "POST",
-        headers: {
-          ...getHeaders(),
-          "Content-Type": "application/json"
-        },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ reason: "Cancelled by company administrator." })
       });
 
@@ -780,30 +732,29 @@ const Dashboard = () => {
   const handleRegisterPhone = async () => {
     if (!newPhoneNumber.trim()) return;
     try {
-      const res = await fetch(`${apiBaseUrl}/api/companies/${companyId}/phone-numbers`, {
+      const res = await apiFetch(`${apiBaseUrl}/api/companies/${companyId}/phone-numbers`, {
         method: "POST",
-        headers: {
-          ...getHeaders(),
-          "Content-Type": "application/json"
-        },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ phone_number: newPhoneNumber, label: newPhoneLabel })
       });
       if (res.ok) {
         toast({
           title: "Phone Connected",
-          description: `Inbound calls to ${newPhoneNumber} will now route to ${companyId}.`
+          description: "Number assigned. Configure the voice and status callbacks in Twilio."
         });
         setNewPhoneNumber("");
         loadTelephony(companyId);
+      } else {
+        toast({title: "Number unavailable", description: (await res.json()).error, variant: "destructive"});
       }
     } catch (err) {
       console.error(err);
     }
   };
 
-  const handleSendTestChat = async (messageText?: string) => {
+  const handleSendTestChat = async (messageText?: string, decision?: "confirm" | "decline") => {
     const textToSend = messageText || chatInput;
-    if (!textToSend.trim()) return;
+    if (!textToSend.trim() || isChatLoading) return;
 
     const userMsg: ChatMessage = {
       id: `usr_${Date.now()}`,
@@ -816,17 +767,16 @@ const Dashboard = () => {
     setIsChatLoading(true);
 
     try {
-      const res = await fetch(`${apiBaseUrl}/api/companies/${companyId}/agent/chat`, {
+      const res = await apiFetch(`${apiBaseUrl}/api/companies/${companyId}/agent/chat`, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...getHeaders()
-        },
-        body: JSON.stringify({ message: textToSend })
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message: textToSend, decision, action_id: decision ? actionId : undefined, conversation_id: chatThread.current })
       });
 
       if (res.ok) {
         const data = await res.json();
+        setActionId(data.action_id);
+        chatThread.current = data.conversation_id;
         const assistantMsg: ChatMessage = {
           id: `ast_${Date.now()}`,
           role: "assistant",
@@ -837,10 +787,13 @@ const Dashboard = () => {
         };
         setChatMessages(prev => [...prev, assistantMsg]);
         // Refresh appointments if tool was used
-        if (data.tool_calls && data.tool_calls.length > 0) {
+        if (decision || data.tool_calls?.length) {
           loadAppointments(companyId);
           loadAnalytics(companyId);
         }
+      } else {
+        setActionId(undefined);
+        toast({ title: "Chat request failed", description: (await res.json()).error, variant: "destructive" });
       }
     } catch (err) {
       console.error("Chat error", err);
@@ -861,7 +814,7 @@ const Dashboard = () => {
   return (
     <div className="min-h-screen bg-background">
       <Navigation />
-      
+
       <div className="pt-16">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
           {/* Header */}
@@ -871,12 +824,12 @@ const Dashboard = () => {
                 <h1 className="text-3xl font-bold">Company Dashboard</h1>
                 <Badge variant="outline" className="text-xs bg-primary/10 text-primary border-primary/20 flex items-center gap-1 font-semibold">
                   <Crown className="h-3 w-3" />
-                  {quotaData?.plan_name || "Growth"} Plan
+                  {quotaData?.plan_name || "Unavailable"} Plan
                 </Badge>
               </div>
               <p className="text-muted-foreground mt-1">Manage your multi-tenant AI voice & knowledge platform</p>
             </div>
-            
+
             {/* Phase 3: Quota Meters & Tenant Selector */}
             <div className="flex flex-wrap items-center gap-3">
               {/* Quota Indicators */}
@@ -897,8 +850,8 @@ const Dashboard = () => {
                   </span>
                 </div>
                 <div className="h-3 w-px bg-border" />
-                <a 
-                  href="/pricing" 
+                <a
+                  href="/pricing"
                   className="text-primary hover:underline text-[11px] font-semibold flex items-center gap-0.5"
                 >
                   <Zap className="h-3 w-3" /> Upgrade
@@ -911,13 +864,13 @@ const Dashboard = () => {
                 <span className="text-xs font-semibold text-muted-foreground">Active Tenant:</span>
                 <Input
                   value={companyId}
-                  onChange={(e) => setCompanyId(e.target.value.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '_'))}
+                  readOnly
                   className="h-8 w-36 text-xs font-mono font-semibold bg-background"
                   placeholder="company_id"
                 />
-                <Button 
-                  variant="ghost" 
-                  size="sm" 
+                <Button
+                  variant="ghost"
+                  size="sm"
                   className="h-8 px-2"
                   onClick={() => refreshAll(companyId)}
                   title="Refresh All Company Data"
@@ -1015,7 +968,7 @@ const Dashboard = () => {
                 {/* Agent Cards Grid */}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-8">
                   {agents.map((ag) => (
-                    <div 
+                    <div
                       key={ag.agent_id}
                       className="p-5 rounded-xl border border-border bg-card shadow-soft hover:shadow-medium transition-all flex flex-col justify-between"
                     >
@@ -1045,7 +998,7 @@ const Dashboard = () => {
                             <code className="bg-muted px-1.5 py-0.5 rounded text-foreground">{ag.voice_model || "en-US-JennyNeural"}</code>
                           </div>
                           <div>
-                            <span className="font-semibold text-muted-foreground">Allowed DB Tables: </span>
+                            <span className="font-semibold text-muted-foreground">Agent table preferences: </span>
                             <span className="text-foreground font-mono">{(ag.allowed_tables || ["orders"]).join(", ")}</span>
                           </div>
                           <div className="p-2.5 rounded-lg bg-muted/40 text-muted-foreground italic border border-border/40">
@@ -1055,9 +1008,9 @@ const Dashboard = () => {
                       </div>
 
                       <div className="pt-3 border-t border-border flex justify-end">
-                        <Button 
-                          variant="ghost" 
-                          size="sm" 
+                        <Button
+                          variant="ghost"
+                          size="sm"
                           className="text-destructive hover:bg-destructive/10 text-xs h-8"
                           onClick={() => handleDeleteAgent(ag.agent_id)}
                           disabled={agents.length <= 1}
@@ -1196,8 +1149,8 @@ const Dashboard = () => {
                       onChange={(e) => setNewAgent({ ...newAgent, system_instructions: e.target.value })}
                     />
                   </div>
-                  <Button 
-                    onClick={handleCreateAgent} 
+                  <Button
+                    onClick={handleCreateAgent}
                     disabled={isCreatingAgent || !newAgent.agent_name.trim()}
                     className="bg-primary text-white hover:bg-primary-hover shadow-soft"
                   >
@@ -1218,7 +1171,7 @@ const Dashboard = () => {
                       Add autonomous AI voice & text customer support to any website (Shopify, WordPress, Webflow, React) with one line of HTML.
                     </p>
                   </div>
-                  <Button 
+                  <Button
                     onClick={copyWidgetScript}
                     className="bg-primary text-white hover:bg-primary-hover shadow-soft"
                   >
@@ -1232,7 +1185,7 @@ const Dashboard = () => {
                   <div className="space-y-5">
                     <div>
                       <label className="text-xs font-semibold text-foreground mb-1 block">Active Agent to Handle Widget Calls</label>
-                      <select 
+                      <select
                         value={selectedAgentId}
                         onChange={(e) => setSelectedAgentId(e.target.value)}
                         className="w-full bg-background border border-border rounded-lg p-2.5 text-sm"
@@ -1248,7 +1201,7 @@ const Dashboard = () => {
                     <div className="grid grid-cols-2 gap-4">
                       <div>
                         <label className="text-xs font-semibold text-foreground mb-1 block">Widget Title</label>
-                        <Input 
+                        <Input
                           value={widgetTitle}
                           onChange={(e) => setWidgetTitle(e.target.value)}
                         />
@@ -1256,13 +1209,13 @@ const Dashboard = () => {
                       <div>
                         <label className="text-xs font-semibold text-foreground mb-1 block">Theme Hex Color</label>
                         <div className="flex items-center gap-2">
-                          <input 
-                            type="color" 
+                          <input
+                            type="color"
                             value={widgetTheme}
                             onChange={(e) => setWidgetTheme(e.target.value)}
                             className="h-9 w-9 rounded border border-border cursor-pointer p-0.5 bg-background"
                           />
-                          <Input 
+                          <Input
                             value={widgetTheme}
                             onChange={(e) => setWidgetTheme(e.target.value)}
                           />
@@ -1278,12 +1231,12 @@ const Dashboard = () => {
                       <div className="relative bg-muted/80 rounded-xl p-4 font-mono text-xs border border-border text-foreground overflow-x-auto">
                         <pre className="whitespace-pre-wrap leading-relaxed">
 {`<!-- VoxAide Autonomous Voice & Chat Widget -->
-<script 
-  src="${apiBaseUrl}/widget.js" 
-  data-company-id="${companyId}" 
+<script
+  src="${apiBaseUrl}/widget.js"
+  data-company-id="${companyId}"
   data-agent-id="${selectedAgentId || 'agent_support_01'}"
   data-theme="${widgetTheme}"
-  data-title="${widgetTitle}"
+  data-title="${safeTitle}"
   async>
 </script>`}
                         </pre>
@@ -1299,7 +1252,7 @@ const Dashboard = () => {
                     </div>
 
                     <div className="bg-card rounded-xl border border-border shadow-soft p-5 max-w-sm mx-auto w-full">
-                      <div 
+                      <div
                         className="rounded-t-lg p-3 text-white flex items-center justify-between"
                         style={{ backgroundColor: widgetTheme }}
                       >
@@ -1313,12 +1266,12 @@ const Dashboard = () => {
                         "Hello! How can I help you today? You can speak or type your question."
                       </div>
                       <div className="p-2 border border-border rounded-b-lg bg-card flex gap-1">
-                        <input 
-                          disabled 
-                          placeholder="Type or speak a question..." 
-                          className="flex-1 bg-muted/40 rounded px-2 py-1 text-xs" 
+                        <input
+                          disabled
+                          placeholder="Type or speak a question..."
+                          className="flex-1 bg-muted/40 rounded px-2 py-1 text-xs"
                         />
-                        <button 
+                        <button
                           className="px-2 py-1 rounded text-white text-xs font-bold"
                           style={{ backgroundColor: widgetTheme }}
                         >
@@ -1401,8 +1354,8 @@ const Dashboard = () => {
                           <Badge variant="secondary" className="bg-green-100 text-green-700">
                             {file.status}
                           </Badge>
-                          <Button 
-                            variant="ghost" 
+                          <Button
+                            variant="ghost"
                             size="sm"
                             className="text-destructive hover:bg-destructive/10"
                             onClick={() => deleteFile(file.id, file.filename)}
@@ -1424,21 +1377,30 @@ const Dashboard = () => {
                   <div>
                     <div className="flex items-center space-x-2">
                       <h2 className="text-xl font-semibold">PostgreSQL Database Connector</h2>
-                      <Badge 
-                        variant={dbStatus.connected ? "secondary" : "outline"} 
+                      <Badge
+                        variant={dbStatus.connected ? "secondary" : "outline"}
                         className={dbStatus.connected ? "bg-emerald-100 text-emerald-700" : "text-muted-foreground"}
                       >
                         {dbStatus.connected ? "Active & Connected" : "Not Connected"}
                       </Badge>
                     </div>
                     <p className="text-sm text-muted-foreground mt-1">
-                      Allow your AI agents to answer customer inquiries by querying your PostgreSQL / Supabase database in real time.
+                      Owners and admins can look up exact identifiers in approved PostgreSQL views. Use a dedicated read-only role.
                     </p>
                   </div>
                   <div className="flex items-center space-x-2">
-                    <Button 
-                      variant="outline" 
-                      onClick={handleTestDb} 
+                    {dbStatus.connected && <Button variant="outline" disabled={isSavingDb} onClick={async () => {
+                      if (!window.confirm("Disconnect the company database?")) return;
+                      try {
+                        const res = await apiFetch(apiBaseUrl + "/api/companies/" + companyId + "/connectors/postgres", { method: "DELETE" });
+                        if (!res.ok) throw new Error();
+                        setDbStatus({connected: false});
+                        setDbConfig(prev => ({...prev, password: "", allowed_tables: []}));
+                      } catch { toast({title: "Could not disconnect", variant: "destructive"}); }
+                    }}>Disconnect</Button>}
+                    <Button
+                      variant="outline"
+                      onClick={handleTestDb}
                       disabled={isTestingDb}
                     >
                       {isTestingDb ? (
@@ -1453,9 +1415,9 @@ const Dashboard = () => {
                         </>
                       )}
                     </Button>
-                    <Button 
-                      className="bg-primary text-white hover:bg-primary-hover shadow-soft" 
-                      onClick={handleSaveDb} 
+                    <Button
+                      className="bg-primary text-white hover:bg-primary-hover shadow-soft"
+                      onClick={handleSaveDb}
                       disabled={isSavingDb}
                     >
                       {isSavingDb ? (
@@ -1528,25 +1490,27 @@ const Dashboard = () => {
                   <div>
                     <label className="text-xs font-semibold text-foreground mb-1 block">SSL Mode</label>
                     <Input
-                      placeholder="prefer or require"
+                      readOnly
                       value={dbConfig.sslmode}
-                      onChange={(e) => setDbConfig({ ...dbConfig, sslmode: e.target.value })}
                     />
                   </div>
                 </div>
 
+                {dbStatus.connected && dbStatus.schemas && (
+                  <LookupForm key={JSON.stringify(dbStatus.schemas)} companyId={companyId} schemas={dbStatus.schemas} />
+                )}
                 {/* Allowed Tables Selection */}
                 <div className="pt-4 border-t border-border">
                   <div className="mb-2">
                     <label className="text-xs font-semibold text-foreground block">
-                      Allowed Tables for AI Agent Search (comma-separated):
+                      Approved views for lookups (comma-separated)
                     </label>
                     <p className="text-xs text-muted-foreground">
-                      The AI agent will only be granted permission to query tables listed here.
+                      Only server-approved columns in the selected views are available.
                     </p>
                   </div>
                   <Input
-                    placeholder="orders, products, customers"
+                    placeholder="order_status, product_catalog"
                     value={dbConfig.allowed_tables.join(", ")}
                     onChange={(e) => setDbConfig({
                       ...dbConfig,
@@ -1559,7 +1523,7 @@ const Dashboard = () => {
                   {dbStatus.tables && dbStatus.tables.length > 0 && (
                     <div>
                       <span className="text-xs text-muted-foreground block mb-1.5">
-                        Discovered tables in database (click to toggle):
+                        Verified views (click to toggle)
                       </span>
                       <div className="flex flex-wrap gap-2">
                         {dbStatus.tables.map((t) => {
@@ -1569,7 +1533,7 @@ const Dashboard = () => {
                               key={t}
                               type="button"
                               onClick={() => {
-                                const newTables = isSelected 
+                                const newTables = isSelected
                                   ? dbConfig.allowed_tables.filter(tab => tab !== t)
                                   : [...dbConfig.allowed_tables, t];
                                 setDbConfig({ ...dbConfig, allowed_tables: newTables });
@@ -1598,7 +1562,7 @@ const Dashboard = () => {
                   <div>
                     <h2 className="text-xl font-semibold">Scheduled Appointments</h2>
                     <p className="text-sm text-muted-foreground">
-                      Appointments booked autonomously by the AI Voice & Text agent for <code className="font-mono text-primary">{companyId}</code>.
+                      Confirmed appointments for <code className="font-mono text-primary">{companyId}</code>.
                     </p>
                   </div>
                   <Button variant="outline" size="sm" onClick={() => loadAppointments(companyId)}>
@@ -1640,8 +1604,8 @@ const Dashboard = () => {
                               </div>
                             </td>
                             <td className="py-3">
-                              <Badge 
-                                variant="secondary" 
+                              <Badge
+                                variant="secondary"
                                 className={appt.status === "scheduled" ? "bg-green-100 text-green-700" : "bg-muted text-muted-foreground"}
                               >
                                 {appt.status}
@@ -1649,8 +1613,8 @@ const Dashboard = () => {
                             </td>
                             <td className="py-3 text-right">
                               {appt.status === "scheduled" && (
-                                <Button 
-                                  variant="ghost" 
+                                <Button
+                                  variant="ghost"
                                   size="sm"
                                   className="text-destructive text-xs hover:bg-destructive/10"
                                   onClick={() => cancelAppointment(appt.id)}
@@ -1770,8 +1734,8 @@ const Dashboard = () => {
                           <span className="font-semibold">{cat.percentage}%</span>
                         </div>
                         <div className="w-full bg-muted rounded-full h-2">
-                          <div 
-                            className="bg-primary h-2 rounded-full transition-all" 
+                          <div
+                            className="bg-primary h-2 rounded-full transition-all"
                             style={{ width: `${cat.percentage}%` }}
                           />
                         </div>
@@ -1790,7 +1754,7 @@ const Dashboard = () => {
                     <Phone className="h-5 w-5 text-primary" /> Connect Phone Number
                   </h3>
                   <p className="text-xs text-muted-foreground mb-4">
-                    Assign a virtual Twilio phone number to {companyId}. Incoming callers will be answered by your AI assistant.
+                    A platform admin can assign a verified Twilio voice number to {companyId}. Configure both callbacks in Twilio.
                   </p>
                   <div className="space-y-3">
                     <div>
@@ -1819,10 +1783,11 @@ const Dashboard = () => {
                   <div className="mt-6 p-3 bg-muted/60 rounded-lg text-xs space-y-1.5 border border-border">
                     <div className="font-semibold text-foreground">Twilio Webhook URL:</div>
                     <code className="text-[11px] block p-1.5 bg-background rounded border border-border break-all font-mono">
-                      {apiBaseUrl}/api/telephony/voice/inbound?company_id={companyId}
+                      {apiBaseUrl}/api/telephony/voice/inbound
                     </code>
                     <p className="text-muted-foreground text-[10px]">
-                      Configure this as your Voice Webhook (POST) inside your Twilio Console.
+                      Set the voice webhook above and the call status callback below to POST.
+                      <code className="block break-all">{apiBaseUrl}/api/telephony/voice/status</code>
                     </p>
                   </div>
                 </Card>
@@ -1847,8 +1812,8 @@ const Dashboard = () => {
                             onChange={(e) => setSimCallerNumber(e.target.value)}
                             className="h-8 w-44 text-xs font-mono"
                           />
-                          <Button 
-                            size="sm" 
+                          <Button
+                            size="sm"
                             className="h-8 bg-emerald-600 hover:bg-emerald-700 text-white font-medium text-xs flex items-center gap-1.5 shadow-sm"
                             onClick={handleStartSimCall}
                           >
@@ -1861,9 +1826,9 @@ const Dashboard = () => {
                             <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping" />
                             Connected {String(Math.floor(simCallTimer / 60)).padStart(2, '0')}:{String(simCallTimer % 60).padStart(2, '0')}
                           </Badge>
-                          <Button 
-                            size="sm" 
-                            variant="destructive" 
+                          <Button
+                            size="sm"
+                            variant="destructive"
                             className="h-8 text-xs flex items-center gap-1.5"
                             onClick={handleEndSimCall}
                           >
@@ -1927,9 +1892,9 @@ const Dashboard = () => {
                             disabled={isSimSpeaking}
                             className="text-xs h-9 bg-background"
                           />
-                          <Button 
-                            size="sm" 
-                            className="h-9 px-3 text-xs" 
+                          <Button
+                            size="sm"
+                            className="h-9 px-3 text-xs"
                             onClick={() => handleSendSimCallTurn()}
                             disabled={isSimSpeaking || !simCallerMessage.trim()}
                           >
@@ -1958,11 +1923,13 @@ const Dashboard = () => {
                       ) : (
                         <div className="space-y-2">
                           {phoneNumbers.map((num) => (
-                            <div key={num.id} className="flex items-center justify-between p-3 border border-border rounded-lg bg-muted/20">
+                            <div key={num.id} className="flex flex-wrap gap-2 items-center justify-between p-3 border border-border rounded-lg bg-muted/20">
                               <div>
                                 <div className="font-mono font-medium text-sm">{num.phone_number}</div>
                                 <div className="text-xs text-muted-foreground">{num.label} • Provider: {num.provider}</div>
                               </div>
+                              <OutboundCall companyId={companyId} from={num.phone_number}
+                                destinations={destinations} refresh={() => loadTelephony()} />
                               <Badge className="bg-green-100 text-green-700">Active</Badge>
                             </div>
                           ))}
@@ -1972,7 +1939,7 @@ const Dashboard = () => {
 
                     <div className="pt-4 border-t border-border">
                       <h4 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2">
-                        Recent Inbound Calls ({callLogs.length})
+                        Recent calls ({callLogs.length})
                       </h4>
                       {callLogs.length === 0 ? (
                         <div className="text-xs text-muted-foreground p-4 text-center border border-dashed rounded bg-muted/10">
@@ -2011,11 +1978,17 @@ const Dashboard = () => {
                       Interact live with your multi-tenant assistant for <code className="text-primary font-mono">{companyId}</code>.
                     </p>
                   </div>
-                  <Button variant="ghost" size="sm" onClick={() => setChatMessages([])}>
+                  <Button variant="ghost" size="sm" disabled={isChatLoading} onClick={() => { chatThread.current = undefined; setActionId(undefined); setChatMessages([]); }}>
                     Clear Chat
                   </Button>
                 </div>
 
+                {actionId && (
+                  <div className="flex gap-2 mb-3">
+                    <Button size="sm" disabled={isChatLoading} onClick={() => handleSendTestChat("Confirm", "confirm")}>Confirm appointment change</Button>
+                    <Button size="sm" variant="outline" disabled={isChatLoading} onClick={() => handleSendTestChat("Decline", "decline")}>Decline</Button>
+                  </div>
+                )}
                 {/* Quick Prompts */}
                 <div className="flex flex-wrap gap-2 mb-4">
                   <span className="text-xs text-muted-foreground self-center">Try:</span>
@@ -2025,10 +1998,10 @@ const Dashboard = () => {
                     "Book an appointment for John Doe (+15551234567) tomorrow at 11 AM",
                     "I want to speak with a human support manager"
                   ].map((chip, idx) => (
-                    <Button 
-                      key={idx} 
-                      variant="outline" 
-                      size="sm" 
+                    <Button
+                      key={idx}
+                      variant="outline"
+                      size="sm"
                       className="text-xs h-7 px-2.5 rounded-full"
                       onClick={() => handleSendTestChat(chip)}
                       disabled={isChatLoading}
@@ -2041,14 +2014,14 @@ const Dashboard = () => {
                 {/* Chat Message Box */}
                 <div className="border border-border rounded-lg h-96 overflow-y-auto p-4 space-y-4 bg-muted/10 mb-4">
                   {chatMessages.map((msg) => (
-                    <div 
-                      key={msg.id} 
+                    <div
+                      key={msg.id}
                       className={`flex flex-col ${msg.role === "user" ? "items-end" : "items-start"}`}
                     >
-                      <div 
+                      <div
                         className={`max-w-xl p-3.5 rounded-2xl text-sm leading-relaxed ${
-                          msg.role === "user" 
-                            ? "bg-primary text-primary-foreground rounded-br-none" 
+                          msg.role === "user"
+                            ? "bg-primary text-primary-foreground rounded-br-none"
                             : "bg-card border border-border rounded-bl-none shadow-sm"
                         }`}
                       >
