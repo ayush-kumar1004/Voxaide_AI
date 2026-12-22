@@ -215,7 +215,7 @@ const Hero = () => {
                     <span className="w-2.5 h-2.5 bg-primary rounded-full animate-bounce" style={{ animationDelay: '150ms' }}></span>
                     <span className="w-2.5 h-2.5 bg-primary rounded-full animate-bounce" style={{ animationDelay: '300ms' }}></span>
                   </div>
-                  <span className="text-sm font-medium">Querying database & generating voice response...</span>
+                  <span className="text-sm font-medium">Preparing a sample response...</span>
                 </div>
               ) : (
                 <>
@@ -226,10 +226,15 @@ const Hero = () => {
                     <div className="flex items-center justify-between mt-4 pt-3 border-t border-border/40 text-xs text-muted-foreground">
                       <div className="flex items-center space-x-2">
                         <span className="inline-block w-2 h-2 rounded-full bg-accent"></span>
-                        <span>Source: Safe PostgreSQL Query + Verified Docs</span>
+                        <span>Illustrative example</span>
                       </div>
                       <button 
-                        onClick={() => handleRunDemo(inputText || SAMPLE_QUERIES[0].text)}
+                        onClick={() => {
+                          if ("speechSynthesis" in window) {
+                            window.speechSynthesis.cancel();
+                            window.speechSynthesis.speak(new SpeechSynthesisUtterance(demoResponse));
+                          }
+                        }}
                         className="text-primary hover:underline flex items-center gap-1 font-medium"
                       >
                         <Volume2 className="h-3.5 w-3.5" />

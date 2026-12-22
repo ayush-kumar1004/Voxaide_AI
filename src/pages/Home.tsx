@@ -42,7 +42,7 @@ const Home = () => {
               Calculate Your <span className="gradient-text">Cost & Time Savings</span>
             </h2>
             <p className="text-lg text-muted-foreground">
-              See how much your organization saves by replacing legacy IVR queues with VoxAide voice agents.
+              This example assumes $4.50 per assisted call and $0.45 per automated call. Actual costs and savings vary.
             </p>
           </div>
 
@@ -108,7 +108,7 @@ const Home = () => {
                   ~90%
                 </div>
                 <div className="text-xs text-muted-foreground mt-1">
-                  Average customer service margin gain
+                  Illustrative cost reduction
                 </div>
               </div>
             </div>
