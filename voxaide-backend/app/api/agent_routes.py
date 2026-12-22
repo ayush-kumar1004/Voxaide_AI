@@ -3,6 +3,7 @@ from app.core.security import require_auth, require_company_access
 from app.services.agent_orchestrator import agent_orchestrator, AgentRequest
 from app.services.audio_service import audio_service
 from app.core.logging import logger
+from app.core.monitoring import limited
 
 agent_bp = Blueprint("agent_routes", __name__, url_prefix="/api/agent")
 
@@ -110,8 +111,15 @@ def preview_voice(company_id: str):
     Synthesizes a short voice preview sample for Edge-TTS or ElevenLabs.
     """
     from app.services.audio_service import audio_service
+    blocked = limited("preview", 15)
+    if blocked:
+        return blocked
     data = request.get_json() or {}
+    if not isinstance(data, dict):
+        return jsonify(error="Expected a JSON object"), 400
     text = data.get("text", "Hello! This is a preview of your AI customer support voice on VoxAide.")
+    if not isinstance(text, str) or not text.strip() or len(text) > 500:
+        return jsonify(error="Preview requires 1–500 characters"), 400
     voice_model = data.get("voice_model", "en-US-JennyNeural")
     provider = data.get("provider", "edge-tts")
     elevenlabs_api_key = data.get("elevenlabs_api_key")
@@ -148,7 +156,12 @@ def widget_chat(company_id):
     secret = os.getenv("WIDGET_SESSION_SECRET")
     if not secret or company_id not in os.getenv("PUBLIC_WIDGET_COMPANIES", "").split(","):
         return jsonify(error="Widget not enabled"), 404
+    blocked = limited("widget", 30)
+    if blocked:
+        return blocked
     data = request.get_json()
+    if not isinstance(data, dict):
+        return jsonify(error="Invalid message"), 400
     message = data.get("message")
     if not isinstance(message, str) or not 1 <= len(message.strip()) <= 2000:
         return jsonify(error="Invalid message"), 400

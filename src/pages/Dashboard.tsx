@@ -68,6 +68,7 @@ interface AppointmentItem {
   start_time: string;
   end_time: string;
   timezone: string;
+  updated_at: string;
   status: string;
   notes?: string;
 }
@@ -708,12 +709,24 @@ const Dashboard = ({ companyId }: { companyId: string }) => {
     }
   };
 
-  const cancelAppointment = async (apptId: string) => {
+  const appointmentTime = (appt: AppointmentItem) => {
+    try {
+      return new Intl.DateTimeFormat("en-IN", {
+        timeZone: appt.timezone, dateStyle: "medium", timeStyle: "short",
+      }).format(new Date(appt.start_time)) + " (" + appt.timezone + ")";
+    } catch {
+      return appt.start_time;
+    }
+  };
+
+  const cancelAppointment = async (appt: AppointmentItem) => {
+    if (!window.confirm(`Cancel ${appt.service} for ${appt.customer_name} on ${appointmentTime(appt)}?`)) return;
+    const apptId = appt.id;
     try {
       const res = await apiFetch(`${apiBaseUrl}/api/companies/${companyId}/appointments/${apptId}/cancel`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ reason: "Cancelled by company administrator." })
+        body: JSON.stringify({ reason: "Cancelled by company administrator.", expected_version: appt.updated_at })
       });
 
       if (res.ok) {
@@ -723,9 +736,12 @@ const Dashboard = ({ companyId }: { companyId: string }) => {
         });
         loadAppointments(companyId);
         loadAnalytics(companyId);
+      } else {
+        throw new Error("Cancellation not confirmed");
       }
-    } catch (err) {
-      console.error(err);
+    } catch {
+      toast({ title: "Cancellation not confirmed", description: "Check the refreshed appointment before retrying.", variant: "destructive" });
+      loadAppointments(companyId);
     }
   };
 
@@ -820,8 +836,8 @@ const Dashboard = ({ companyId }: { companyId: string }) => {
           {/* Header */}
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-8">
             <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-3xl font-bold">Company Dashboard</h1>
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="text-2xl sm:text-3xl font-bold">Company Dashboard</h1>
                 <Badge variant="outline" className="text-xs bg-primary/10 text-primary border-primary/20 flex items-center gap-1 font-semibold">
                   <Crown className="h-3 w-3" />
                   {quotaData?.plan_name || "Unavailable"} Plan
@@ -936,7 +952,7 @@ const Dashboard = ({ companyId }: { companyId: string }) => {
 
           {/* Navigation Tabs */}
           <Tabs defaultValue="agents" className="space-y-6">
-            <TabsList className="grid w-full grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 h-auto p-1 gap-1">
+            <TabsList className="grid w-full grid-cols-2 sm:grid-cols-4 xl:grid-cols-8 [&>button]:min-h-11 [&>button]:whitespace-normal [&>button]:px-1 [&>button]:text-xs sm:[&>button]:text-sm h-auto p-1 gap-1">
               <TabsTrigger value="agents">
                 <Bot className="h-3.5 w-3.5 mr-1" /> Agents
               </TabsTrigger>
@@ -1072,9 +1088,9 @@ const Dashboard = ({ companyId }: { companyId: string }) => {
                       </div>
 
                       {voiceProvider === "edge-tts" ? (
-                        <div className="flex gap-2">
+                        <div className="flex flex-col sm:flex-row gap-y-2 gap-2">
                           <select
-                            className="flex-1 h-9 rounded-md border border-input bg-background px-3 py-1 text-xs text-foreground shadow-sm focus:outline-none focus:ring-1 focus:ring-primary"
+                            className="min-w-0 w-full sm:flex-1 h-9 rounded-md border border-input bg-background px-3 py-1 text-xs text-foreground shadow-sm focus:outline-none focus:ring-1 focus:ring-primary"
                             value={newAgent.voice_model}
                             onChange={(e) => setNewAgent({ ...newAgent, voice_model: e.target.value })}
                           >
@@ -1100,7 +1116,7 @@ const Dashboard = ({ companyId }: { companyId: string }) => {
                         </div>
                       ) : (
                         <div className="space-y-2">
-                          <div className="flex gap-2">
+                          <div className="flex flex-col sm:flex-row gap-y-2 gap-2">
                             <Input
                               placeholder="ElevenLabs Voice ID (e.g. 21m00Tcm4TlvDq8ikWAM)"
                               value={newAgent.voice_model}
@@ -1295,7 +1311,7 @@ const Dashboard = ({ companyId }: { companyId: string }) => {
                   <div>
                     <h2 className="text-xl font-semibold">Company Knowledge Base</h2>
                     <p className="text-sm text-muted-foreground">
-                      Upload business documents (PDF, TXT, DOCX, CSV) strictly isolated under tenant <code className="text-primary font-mono">{companyId}</code>.
+                      Upload business documents (PDF, TXT, DOCX, CSV) strictly isolated under tenant <code className="text-primary font-mono break-all">{companyId}</code>.
                     </p>
                   </div>
                   <div className="relative">
@@ -1388,7 +1404,7 @@ const Dashboard = ({ companyId }: { companyId: string }) => {
                       Owners and admins can look up exact identifiers in approved PostgreSQL views. Use a dedicated read-only role.
                     </p>
                   </div>
-                  <div className="flex items-center space-x-2">
+                  <div className="flex flex-wrap gap-2">
                     {dbStatus.connected && <Button variant="outline" disabled={isSavingDb} onClick={async () => {
                       if (!window.confirm("Disconnect the company database?")) return;
                       try {
@@ -1580,8 +1596,8 @@ const Dashboard = ({ companyId }: { companyId: string }) => {
                   </div>
                 ) : (
                   <div className="overflow-x-auto">
-                    <table className="w-full text-sm">
-                      <thead>
+                    <table className="w-full text-sm max-md:block max-md:[&_tbody]:block max-md:[&_tbody_tr]:grid max-md:[&_tbody_tr]:py-3 max-md:[&_td]:py-1 max-md:[&_td]:break-words max-md:[&_td]:min-w-0">
+                      <thead className="max-md:sr-only">
                         <tr className="border-b border-border text-muted-foreground text-left">
                           <th className="py-3 font-medium">Customer</th>
                           <th className="py-3 font-medium">Contact Phone</th>
@@ -1600,7 +1616,7 @@ const Dashboard = ({ companyId }: { companyId: string }) => {
                             <td className="py-3">
                               <div className="flex items-center gap-1">
                                 <Clock className="h-3.5 w-3.5 text-muted-foreground" />
-                                <span>{formatTimestamp(appt.start_time)}</span>
+                                <span>{appointmentTime(appt)}</span>
                               </div>
                             </td>
                             <td className="py-3">
@@ -1616,8 +1632,8 @@ const Dashboard = ({ companyId }: { companyId: string }) => {
                                 <Button
                                   variant="ghost"
                                   size="sm"
-                                  className="text-destructive text-xs hover:bg-destructive/10"
-                                  onClick={() => cancelAppointment(appt.id)}
+                                  className="text-destructive text-xs hover:bg-destructive/10 max-md:min-h-11 max-md:w-full"
+                                  onClick={() => cancelAppointment(appt)}
                                 >
                                   Cancel
                                 </Button>
@@ -1805,7 +1821,7 @@ const Dashboard = ({ companyId }: { companyId: string }) => {
                         </p>
                       </div>
                       {!isSimCallActive ? (
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-col sm:flex-row gap-y-2 items-center gap-2">
                           <Input
                             placeholder="Caller ID (e.g. +1 555-019-2834)"
                             value={simCallerNumber}
@@ -1969,13 +1985,13 @@ const Dashboard = ({ companyId }: { companyId: string }) => {
             {/* 6. Test Agent Playground Tab */}
             <TabsContent value="test_agent" className="space-y-6">
               <Card className="p-6">
-                <div className="flex items-center justify-between mb-4">
+                <div className="flex flex-col sm:flex-row gap-y-2 items-center justify-between mb-4">
                   <div>
                     <h2 className="text-xl font-semibold flex items-center gap-2">
                       <Bot className="h-5 w-5 text-primary" /> Test Agent Sandbox
                     </h2>
                     <p className="text-sm text-muted-foreground">
-                      Interact live with your multi-tenant assistant for <code className="text-primary font-mono">{companyId}</code>.
+                      Interact live with your multi-tenant assistant for <code className="text-primary font-mono break-all">{companyId}</code>.
                     </p>
                   </div>
                   <Button variant="ghost" size="sm" disabled={isChatLoading} onClick={() => { chatThread.current = undefined; setActionId(undefined); setChatMessages([]); }}>
@@ -1984,7 +2000,7 @@ const Dashboard = ({ companyId }: { companyId: string }) => {
                 </div>
 
                 {actionId && (
-                  <div className="flex gap-2 mb-3">
+                  <div className="flex flex-col sm:flex-row gap-y-2 gap-2 mb-3">
                     <Button size="sm" disabled={isChatLoading} onClick={() => handleSendTestChat("Confirm", "confirm")}>Confirm appointment change</Button>
                     <Button size="sm" variant="outline" disabled={isChatLoading} onClick={() => handleSendTestChat("Decline", "decline")}>Decline</Button>
                   </div>
@@ -2002,7 +2018,7 @@ const Dashboard = ({ companyId }: { companyId: string }) => {
                       key={idx}
                       variant="outline"
                       size="sm"
-                      className="text-xs h-7 px-2.5 rounded-full"
+                      className="text-xs h-auto min-h-10 max-w-full whitespace-normal px-2.5 rounded-xl"
                       onClick={() => handleSendTestChat(chip)}
                       disabled={isChatLoading}
                     >
@@ -2059,7 +2075,7 @@ const Dashboard = ({ companyId }: { companyId: string }) => {
                 </div>
 
                 {/* Input Bar */}
-                <div className="flex gap-2">
+                <div className="flex gap-2 [&>input]:min-w-0">
                   <Input
                     placeholder="Type a query, question about services, or ask to book an appointment..."
                     value={chatInput}

@@ -1,3 +1,4 @@
+from app.core.relevance import models, score, tokens
 import os
 from typing import List, Dict, Any, Optional
 from threading import Lock
@@ -77,41 +78,10 @@ class ChromaVectorStore(VectorStore):
             metadatas=metadatas,
             embeddings=embeddings
         )
-        logger.info(f"Indexed {len(ids)} chunks into ChromaDB for company {company_id}")
+        logger.info("Indexed ChromaDB chunks", count=len(ids))
 
     def _compute_keyword_score(self, query: str, text: str) -> float:
-        """
-        Computes normalized keyword overlap and phrase matching score.
-        Gives high priority to specific domain terms (model names, prices, warranty, safety).
-        """
-        import re
-        stopwords = {
-            "a", "an", "the", "in", "on", "at", "to", "for", "of", "with", "is", "are", "was",
-            "were", "be", "been", "do", "does", "did", "have", "has", "had", "can", "could",
-            "will", "would", "shall", "should", "and", "or", "but", "so", "if", "what", "which",
-            "who", "whom", "this", "that", "these", "those", "am", "it", "its", "you", "your",
-            "i", "me", "my", "we", "our", "us", "they", "them", "their", "how", "why", "when", "where",
-            "much", "tell", "give", "know", "please"
-        }
-        tokens = [t.lower() for t in re.findall(r'\b[a-zA-Z0-9₹]+\b', query) if t.lower() not in stopwords]
-        if not tokens:
-            tokens = [t.lower() for t in re.findall(r'\b[a-zA-Z0-9₹]+\b', query)]
-        if not tokens:
-            return 0.0
-
-        text_lower = text.lower()
-        matched = sum(1 for t in tokens if t in text_lower)
-        overlap = matched / len(tokens)
-
-        # Exact phrase bonus (e.g. "ac compressor", "washing machine", "working hours", "return policy")
-        phrase_bonus = 0.0
-        clean_query = query.lower().strip("?.! ")
-        if len(clean_query) > 5 and clean_query in text_lower:
-            phrase_bonus = 0.4
-        elif any(len(p) > 5 and p in text_lower for p in re.findall(r'\b\w+\s+\w+\b', clean_query)):
-            phrase_bonus = 0.2
-
-        return min(1.0, overlap + phrase_bonus)
+        return score(query, text)
 
     def similarity_search(
         self,
@@ -121,7 +91,7 @@ class ChromaVectorStore(VectorStore):
     ) -> List[Dict[str, Any]]:
         """
         Hybrid similarity search combining semantic vector proximity and keyword matching.
-        Guarantees that exact entity names, pricing, and warranty clauses are retrieved.
+        Reject chunks missing an explicitly named alphanumeric model.
         """
         if not company_id:
             raise ValueError("company_id is required for similarity search.")
@@ -136,6 +106,7 @@ class ChromaVectorStore(VectorStore):
             where={"company_id": company_id}
         )
 
+        required_models = models(tokens(query))
         candidates = []
         if results and results.get("documents") and results["documents"][0]:
             docs = results["documents"][0]
@@ -145,6 +116,8 @@ class ChromaVectorStore(VectorStore):
 
             for doc_text, meta, chunk_id, dist in zip(docs, metas, ids, distances):
                 vector_sim = round(1.0 / (1.0 + float(dist)), 4) if dist is not None else 0.5
+                if required_models and not required_models.issubset(tokens(doc_text)):
+                    continue
                 keyword_sim = self._compute_keyword_score(query, doc_text)
                 
                 # Hybrid score blending vector similarity and keyword overlap
@@ -178,9 +151,9 @@ class ChromaVectorStore(VectorStore):
                 ]
             }
         )
-        logger.info(f"Deleted document {document_id} chunks for company {company_id}")
+        logger.info("Deleted document chunks")
 
     def delete_company_namespace(self, company_id: str):
         """Delete all knowledge chunks belonging to company_id."""
         self.collection.delete(where={"company_id": company_id})
-        logger.info(f"Deleted entire namespace for company {company_id}")
+        logger.info("Deleted knowledge namespace")

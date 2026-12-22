@@ -1,3 +1,4 @@
+from app.core.relevance import models, tokens
 from app.services.actions import MUTATIONS, allowed_tools, propose
 import re
 from app.models.conversation import Message
@@ -79,16 +80,7 @@ class AgentOrchestrator:
         if not chunks:
             return ""
 
-        stopwords = {
-            "a", "an", "the", "in", "on", "at", "to", "for", "of", "with", "is", "are", "was",
-            "were", "be", "been", "do", "does", "did", "have", "has", "had", "can", "could",
-            "will", "would", "shall", "should", "and", "or", "but", "so", "if", "what", "which",
-            "who", "whom", "this", "that", "these", "those", "am", "it", "its", "you", "your",
-            "i", "me", "my", "we", "our", "us", "they", "them", "their", "how", "why", "when", "where",
-            "about", "please", "tell", "also", "any", "more"
-        }
-
-        query_words = set(re.findall(r'\b[a-zA-Z0-9]+\b', query.lower())) - stopwords
+        query_words = set(tokens(query))
         if not query_words:
             return ""
 
@@ -99,17 +91,16 @@ class AgentOrchestrator:
                 continue
 
             # Split text into sentences
-            sentences = [s.strip() for s in re.split(r'(?<=[.!?\n])\s+', text) if len(s.strip()) > 10]
+            sentences = [s.strip() for s in re.split(r'(?<=[।.!?\n])\s+', text) if s.strip()]
             for s in sentences:
-                s_words = set(re.findall(r'\b[a-zA-Z0-9]+\b', s.lower()))
-                match_count = len(query_words.intersection(s_words))
-                if match_count > 0:
+                s_words = set(tokens(s))
+                match_count = len(query_words & s_words)
+                if models(query_words).issubset(s_words) and match_count >= min(2, len(query_words)):
                     best_sentences.append((match_count, s))
 
         if best_sentences:
             best_sentences.sort(key=lambda x: x[0], reverse=True)
-            # Pick top 2-3 most relevant sentences
-            selected = [s for _, s in best_sentences[:3]]
+            selected = list(dict.fromkeys(s for n, s in best_sentences if n == best_sentences[0][0]))[:2]
             return " ".join(selected)
 
         return ""
@@ -154,7 +145,7 @@ class AgentOrchestrator:
         # Carry forward recent user topics for elliptical follow-ups. Never use
         # previous assistant answers as reference facts or retrieval instructions.
         query = request.message
-        if re.search(r"\b(it|its|that|those|them|this|they|these|same|also)\b|^(and|what about|how about|how long)\b",
+        if not models(tokens(query)) and re.search(r"\b(it|its|that|those|them|this|they|these|same|also)\b|^(and|what about|how about|how long)\b",
                      query, re.I):
             topics = [turn["content"][:300] for turn in history if turn["role"] == "user"]
             query = " ".join([query, *topics[-2:]])

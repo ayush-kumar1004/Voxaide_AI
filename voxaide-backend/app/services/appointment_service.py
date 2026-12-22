@@ -13,6 +13,7 @@ from app.models.company import Company
 from app.services.company_service import company_service
 from app.core.database import get_firestore_client
 from app.core.logging import logger
+from app.services.booking_postgres import configured_calendar
 
 class AppointmentService:
     """
@@ -22,6 +23,7 @@ class AppointmentService:
 
     def __init__(self, company_svc=None):
         self.company_svc = company_svc or company_service
+        self.calendar = configured_calendar()
         # In-memory store for offline/testing and fast lookup: {appointment_id: Appointment}
         self._appointments_mem: Dict[str, Appointment] = {}
         self._lock = RLock()
@@ -35,6 +37,8 @@ class AppointmentService:
         return db.collection("companies").document(company_id).collection("appointments")
 
     def _records(self, company_id, scheduled=False, transaction=None):
+        if self.calendar:
+            return self.calendar.records(company_id, scheduled)
         collection = self._collection(company_id)
         if collection is None:
             with self._lock:
@@ -46,6 +50,8 @@ class AppointmentService:
     def _save(self, appointment, previous=None):
         """Serialize calendar mutations across workers, including empty-slot races."""
         cid = appointment.company_id
+        if self.calendar:
+            return self.calendar.save(appointment, previous)
         collection = self._collection(cid)
 
         def validate(current, transaction=None):
@@ -97,6 +103,8 @@ class AppointmentService:
             hour = int(match_12.group(1))
             minute = int(match_12.group(2) or 0)
             meridiem = match_12.group(3).lower()
+            if not 1 <= hour <= 12:
+                raise ValueError("Use hours 1 to 12 with AM or PM.")
             if meridiem == "pm" and hour != 12:
                 hour += 12
             elif meridiem == "am" and hour == 12:
@@ -140,7 +148,11 @@ class AppointmentService:
             try:
                 target_date = datetime.strptime(clean_date, "%Y-%m-%d").date()
             except ValueError:
-                # Try MM/DD/YYYY or DD-MM-YYYY
+                parts = clean_date.split("/")
+                if (len(parts) == 3 and len(parts[-1]) == 4 and all(x.isdigit() for x in parts)
+                        and 1 <= int(parts[0]) <= 12 and 1 <= int(parts[1]) <= 12
+                        and int(parts[0]) != int(parts[1])):
+                    raise ValueError("Ambiguous date. Please specify YYYY-MM-DD.")
                 for fmt in ("%m/%d/%Y", "%d/%m/%Y", "%Y/%m/%d", "%b %d, %Y", "%d %b %Y"):
                     try:
                         target_date = datetime.strptime(clean_date, fmt).date()
@@ -519,6 +531,9 @@ class AppointmentService:
         """Tenant-isolated appointment lookup."""
         if not isinstance(appointment_id, str) or not re.fullmatch(r"apt_[a-zA-Z0-9_-]+", appointment_id):
             return None
+        if self.calendar:
+            rows = self.calendar.records(company_id, aid=appointment_id)
+            return rows[0] if rows else None
         collection = self._collection(company_id)
         if collection is not None:
             doc = collection.document(appointment_id).get()

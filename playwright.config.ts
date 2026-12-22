@@ -2,7 +2,7 @@ import { defineConfig } from "@playwright/test";
 
 export default defineConfig({
   testDir: "./tests",
-  testMatch: "chat.spec.ts",
+  testMatch: ["chat.spec.ts", "dashboard.spec.ts"],
   outputDir: "node_modules/.cache/voxaide-chat-tests",
   timeout: 100000,
   expect: { timeout: 15000 },

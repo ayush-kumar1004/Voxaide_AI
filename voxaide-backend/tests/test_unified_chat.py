@@ -12,11 +12,11 @@ from app.services.company_service import company_service
 from app.services.conversation_service import conversation_service
 
 
-def recording():
+def recording(silent=False):
     data = io.BytesIO()
     with wave.open(data, "wb") as wav:
         wav.setparams((1, 2, 16000, 0, "NONE", "NONE"))
-        wav.writeframes(bytes(3200))
+        wav.writeframes(bytes(3200) if silent else b"\x80\x01\x80\xfe" * 800)
     data.seek(0)
     return data, "recording.wav", "audio/wav"
 
@@ -161,7 +161,8 @@ def test_silent_recording_preserves_thread(workspace, monkeypatch):
     monkeypatch.setattr(transcription, "invoke", Mock(return_value={
         "candidates": [{"finishReason": "STOP", "content": {"parts": [
             {"text": response_json}]}}]}))
-    result = client.post(endpoint, headers=headers, data={"audio":recording(), "conversation_id":thread})
+    result = client.post(endpoint, headers=headers, data={"audio":recording(silent=True), "conversation_id":thread})
+    transcription.invoke.assert_not_called()
     assert result.status_code == 422
     assert len(client.get(base + "/conversations/" + thread, headers=headers).json["messages"]) == 2
 

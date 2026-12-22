@@ -9,6 +9,7 @@ from firebase_admin import credentials
 from dotenv import load_dotenv
 
 from app.core.security import require_auth
+from app.core.monitoring import install, limited
 
 TESTING = os.environ.get("APP_ENV") == "testing"
 if not TESTING and os.getenv("DEPLOYMENT_STAGE") != "staging":
@@ -17,6 +18,7 @@ if not TESTING and os.getenv("DEPLOYMENT_STAGE") != "staging":
 def create_app():
     app = Flask(__name__, static_folder=None)
     app.config.update(TESTING=TESTING, MAX_CONTENT_LENGTH=12 * 1024 * 1024)
+    install(app)
 
     origins = frontend_origins()
     CORS(app, origins=origins, always_send=False)
@@ -36,7 +38,9 @@ def create_app():
 
     @app.get("/ready")
     def readiness():
-        if ready(db):
+        from app.services.appointment_service import appointment_service
+        calendar = appointment_service.calendar
+        if ready(db) and (calendar is None or calendar.ready()):
             return jsonify(status="ready")
         return jsonify(status="unavailable"), 503
 
@@ -101,6 +105,9 @@ def create_app():
 
     @app.route('/api/contact', methods=['POST'])
     def contact():
+        blocked = limited("contact", 10)
+        if blocked:
+            return blocked
         data = request.get_json()
         limits = {"fullName": 150, "email": 254, "company": 200, "inquiryType": 80, "message": 5000}
         if (not isinstance(data, dict)

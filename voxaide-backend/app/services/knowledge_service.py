@@ -179,7 +179,7 @@ class KnowledgeService:
                     self.vector_store.add_documents(company_id=company_id, documents=chunks)
                     total_added += len(chunks)
             if total_added > 0:
-                logger.info(f"Re-hydrated {total_added} chunks into ChromaDB from Firestore for company {company_id}")
+                logger.info("Re-hydrated ChromaDB chunks", count=total_added)
                 return True
         except Exception as e:
             logger.warning("Could not re-hydrate documents from Firestore", error=str(e))

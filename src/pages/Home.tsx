@@ -5,7 +5,7 @@ import HowItWorks from "@/components/HowItWorks";
 import Features from "@/components/Features";
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
-import { ArrowRight, Quote, Calculator, TrendingUp, Clock, DollarSign, Sparkles } from "lucide-react";
+import { ArrowRight, Mic, BookOpen, CalendarCheck, Calculator, TrendingUp, Clock, DollarSign, Sparkles } from "lucide-react";
 import { Link } from "react-router-dom";
 
 const Home = () => {
@@ -17,25 +17,10 @@ const Home = () => {
   const savings = humanCost - voxaideCost;
   const hoursSaved = Math.round((calls * 8) / 60); // 8 mins per call saved
 
-  const testimonials = [
-    {
-      quote: "VoxAide resolved 78% of our customer order tracking calls automatically via PostgreSQL live lookups. Our team can now focus on high-touch enterprise accounts.",
-      author: "Sarah Johnson",
-      role: "VP of Customer Operations",
-      company: "Logistiq Worldwide"
-    },
-    {
-      quote: "We switched from standard IVRs to VoxAide voice agents. Call abandonment dropped to under 1.5%, and customers love that the bot has zero hold time.",
-      author: "Michael Chen",
-      role: "CTO",
-      company: "InnovateLabs"
-    },
-    {
-      quote: "The zero-cost voice engine and simple database connection made setup effortless. We went live on our support phone lines in less than two days.",
-      author: "Emily Rodriguez",
-      role: "Operations Director",
-      company: "ScaleUp Commerce"
-    }
+  const updates = [
+    { icon: Mic, title: "Switch between voice and text", detail: "Start with a voice question, then type a follow-up in the same conversation. A silent recording prompts another try." },
+    { icon: BookOpen, title: "Find the right product policy", detail: "Ask about an X1 warranty and Voxaide checks for that model in your documents, so an X10 policy is less likely to be mixed in." },
+    { icon: CalendarCheck, title: "Review before cancelling", detail: "Check the appointment in its original time zone. If someone reschedules it while your dashboard is open, Voxaide asks you to review the updated booking." },
   ];
 
   return (
@@ -140,33 +125,24 @@ const Home = () => {
         </div>
       </section>
 
-      {/* Testimonials Section */}
+      {/* Product updates */}
       <section className="py-24 bg-muted/20 border-t border-border">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="text-center mb-16">
             <h2 className="text-3xl sm:text-4xl font-extrabold tracking-tight mb-4">
-              Trusted by <span className="gradient-text">Leading Support Teams</span>
+              What’s new in <span className="gradient-text">Voxaide</span>
             </h2>
             <p className="text-lg text-muted-foreground">
-              See how modern enterprises transform customer experience with VoxAide.
+              Explore these improvements after signing in to your workspace.
             </p>
           </div>
           
           <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
-            {testimonials.map((testimonial, index) => (
-              <div key={index} className="bg-card rounded-2xl p-7 shadow-soft border border-border flex flex-col justify-between">
-                <div>
-                  <Quote className="h-8 w-8 text-primary/40 mb-4" />
-                  <blockquote className="text-foreground text-sm sm:text-base mb-6 leading-relaxed">
-                    "{testimonial.quote}"
-                  </blockquote>
-                </div>
-                <div className="pt-4 border-t border-border/60">
-                  <div className="font-bold text-foreground text-sm">{testimonial.author}</div>
-                  <div className="text-xs text-muted-foreground">
-                    {testimonial.role} • <span className="text-primary font-medium">{testimonial.company}</span>
-                  </div>
-                </div>
+            {updates.map(({ icon: Icon, title, detail }) => (
+              <div key={title} className="bg-card rounded-2xl p-7 shadow-soft border border-border">
+                <Icon className="h-8 w-8 text-primary mb-4" aria-hidden="true" />
+                <h3 className="text-lg font-bold mb-2">{title}</h3>
+                <p className="text-sm sm:text-base text-muted-foreground leading-relaxed">{detail}</p>
               </div>
             ))}
           </div>

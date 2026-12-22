@@ -16,15 +16,22 @@ class StructuredLogger:
 
     def _sanitize(self, data: Dict[str, Any]) -> Dict[str, Any]:
         """Strip or mask known sensitive keys."""
-        sensitive_keys = {"authorization", "token", "password", "api_key", "secret", "private_key"}
+        sensitive_keys = {"authorization", "token", "password", "api_key", "apikey", "secret", "private_key",
+                          "cookie", "credential", "dsn", "error", "exception", "email", "phone",
+                          "customer", "prompt", "transcript", "filename", "path", "notes", "text",
+                          "start_time", "end_time", "payload", "message", "url", "signature"}
+        def clean(value):
+            if isinstance(value, dict):
+                return self._sanitize(value)
+            if isinstance(value, (list, tuple)):
+                return [clean(item) for item in value]
+            return value
         sanitized = {}
         for k, v in data.items():
-            if any(s in k.lower() for s in sensitive_keys):
+            if (k.endswith("_id") and k != "request_id") or any(s in k.lower() for s in sensitive_keys):
                 sanitized[k] = "[REDACTED]"
-            elif isinstance(v, dict):
-                sanitized[k] = self._sanitize(v)
             else:
-                sanitized[k] = v
+                sanitized[k] = clean(v)
         return sanitized
 
     def log(self, level: str, message: str, **context):

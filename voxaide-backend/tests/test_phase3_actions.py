@@ -211,6 +211,10 @@ def test_stream_encodes_raw_mulaw(monkeypatch):
 
 def test_storage_unavailable_never_confirms(tenant, monkeypatch):
     cid, _, _ = tenant
+    if appointment_service.calendar:
+        import psycopg2
+        monkeypatch.setattr(psycopg2, "connect", Mock(side_effect=psycopg2.OperationalError()))
+        assert not appointment_service.calendar.ready()
     monkeypatch.setenv("APP_ENV", "production")
     monkeypatch.setattr("app.services.appointment_service.get_firestore_client", lambda: None)
     monkeypatch.setattr("app.services.company_service.get_firestore_client", lambda: None)

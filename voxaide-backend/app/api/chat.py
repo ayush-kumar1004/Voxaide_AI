@@ -9,6 +9,7 @@ from app.services.agent_orchestrator import AgentRequest, agent_orchestrator
 from app.services.audio_service import audio_service
 from app.services.conversation_service import conversation_service
 from app.services.company_service import company_service
+from app.core.monitoring import limited
 
 
 def owned_thread(company_id, thread_id):
@@ -42,6 +43,9 @@ def close_thread(company_id, thread_id):
 
 
 def chat_turn(company_id):
+    blocked = limited("chat", 60)
+    if blocked:
+        return blocked
     voice = request.mimetype == "multipart/form-data"
     data = request.form if voice else request.get_json(silent=True)
     if not isinstance(data, dict):

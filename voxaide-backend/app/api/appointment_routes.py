@@ -6,6 +6,21 @@ from app.core.logging import logger
 
 appointment_bp = Blueprint("appointment_routes", __name__, url_prefix="/api/companies")
 
+def appointment_input():
+    if not request.get_data():
+        return {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return None
+    for key in ("customer_name", "customer_phone", "date", "time", "new_date", "new_time"):
+        if key in data and not isinstance(data[key], str):
+            return None
+    for key in ("notes", "reason", "customer_email", "service", "expected_version"):
+        if data.get(key) is not None and not isinstance(data[key], str):
+            return None
+    return data
+
+
 @appointment_bp.route("/<company_id>/appointments", methods=["GET"])
 @require_auth
 @require_company_access("company_id")
@@ -29,7 +44,9 @@ def list_appointments(company_id: str):
 @require_company_access("company_id")
 def create_appointment(company_id: str):
     """Direct API appointment creation within business hours."""
-    data = request.get_json(silent=True) or {}
+    data = appointment_input()
+    if data is None:
+        return jsonify(error="Invalid appointment fields"), 400
     
     customer_name = data.get("customer_name")
     customer_phone = data.get("customer_phone")
@@ -78,7 +95,9 @@ def get_appointment(company_id: str, appointment_id: str):
 @require_company_access("company_id")
 def reschedule_appointment(company_id: str, appointment_id: str):
     """Reschedule an existing appointment to a new slot."""
-    data = request.get_json(silent=True) or {}
+    data = appointment_input()
+    if data is None:
+        return jsonify(error="Invalid appointment fields"), 400
     new_date = data.get("new_date")
     new_time = data.get("new_time")
 
@@ -108,14 +127,17 @@ def reschedule_appointment(company_id: str, appointment_id: str):
 @require_company_access("company_id")
 def cancel_appointment(company_id: str, appointment_id: str):
     """Cancel an appointment and free its slot."""
-    data = request.get_json(silent=True) or {}
+    data = appointment_input()
+    if data is None:
+        return jsonify(error="Invalid appointment fields"), 400
     reason = data.get("reason", "Cancelled by customer or company.")
 
     try:
         appt = appointment_service.cancel_appointment(
             company_id=company_id,
             appointment_id=appointment_id,
-            reason=reason
+            reason=reason,
+            expected_version=data.get("expected_version")
         )
         return jsonify({
             "message": "Appointment cancelled successfully.",

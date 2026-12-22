@@ -1,4 +1,4 @@
-import { useState, useRef } from "react";
+import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -12,9 +12,7 @@ import {
   VolumeX, 
   Send, 
   Database, 
-  Zap, 
-  ShieldCheck, 
-  Globe2 
+  Zap
 } from "lucide-react";
 import { Link } from "react-router-dom";
 
@@ -30,10 +28,10 @@ const Hero = () => {
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [isPlayingAudio, setIsPlayingAudio] = useState(false);
   const [demoResponse, setDemoResponse] = useState<string | null>(
-    "Hello! I'm your VoxAide agent. I connect to your PostgreSQL database and company docs to handle customer calls 24/7. Try asking me a question!"
+    "Try a sample order, appointment or refund question. This preview uses fictional data and makes no changes."
   );
   const [activeQuery, setActiveQuery] = useState<string | null>(null);
-  const [latencyMs, setLatencyMs] = useState<number>(240);
+
 
   const handleRunDemo = (query: string) => {
     setActiveQuery(query);
@@ -45,16 +43,18 @@ const Hero = () => {
     setTimeout(() => {
       let reply = "";
       if (query.toLowerCase().includes("order")) {
-        reply = "Order #ZMT-8492 is currently Out for Delivery with FedEx. Estimated delivery is today by 4:30 PM. A tracking SMS has been sent to the customer.";
-      } else if (query.toLowerCase().includes("schedule") || query.toLowerCase().includes("consultation")) {
-        reply = "I checked our live availability: Tomorrow at 3:00 PM is open. I've penciled you in and sent a confirmation invite to your email.";
-      } else {
+        reply = "Order #ZMT-8492 is currently Out for Delivery with FedEx. Estimated delivery is today by 4:30 PM.";
+      } else if (/schedule|consultation|book|appointment/i.test(query)) {
+        reply = "In this example, tomorrow at 3 PM India time is available. Voxaide asks you to confirm before booking. This preview leaves the calendar unchanged.";
+      } else if (/refund|return/i.test(query)) {
         reply = "According to our company knowledge base, items returned within 30 days in original condition receive a 100% refund processed within 3 business days.";
+      } else {
+        reply = "Try one of the sample questions, or sign in to test your own company documents.";
       }
 
       setDemoResponse(reply);
       setIsProcessing(false);
-      setLatencyMs(Math.floor(Math.random() * 80) + 180); // 180-260ms
+
 
       // Speak using client-side Web Speech API (zero-cost, instant)
       if ("speechSynthesis" in window) {
@@ -83,7 +83,7 @@ const Hero = () => {
     const browser = window as Window & { SpeechRecognition?: Recognition; webkitSpeechRecognition?: Recognition };
     const SpeechRecognition = browser.SpeechRecognition || browser.webkitSpeechRecognition;
     if (!SpeechRecognition) {
-      handleRunDemo(SAMPLE_QUERIES[0].text);
+      setDemoResponse("Microphone unavailable. Type a question or pick a sample below.");
       return;
     }
 
@@ -102,12 +102,12 @@ const Hero = () => {
         setIsSpeaking(false);
         handleRunDemo(transcript);
       };
-      recognition.onerror = () => setIsSpeaking(false);
+      recognition.onerror = () => { setIsSpeaking(false); setDemoResponse("Please try again or type your question."); };
       recognition.onend = () => setIsSpeaking(false);
       recognition.start();
     } catch {
       setIsSpeaking(false);
-      handleRunDemo(SAMPLE_QUERIES[0].text);
+      setDemoResponse("Microphone unavailable. Type a question or pick a sample below.");
     }
   };
 
@@ -140,8 +140,8 @@ const Hero = () => {
 
           {/* Subtitle */}
           <p className="text-lg sm:text-xl text-muted-foreground max-w-3xl mx-auto mb-8 leading-relaxed">
-            Deploy intelligent AI voice agents that resolve customer calls, execute live read-only queries 
-            against your PostgreSQL database, and learn from company docs in the same conversation.
+            Let customers switch between voice and text, get answers from your company documents,
+            and confirm appointments without restarting the conversation.
           </p>
 
           {/* Primary Call to Actions */}
@@ -179,12 +179,12 @@ const Hero = () => {
                   <div className="flex items-center space-x-2">
                     <span className="font-semibold text-foreground">VoxAide Demo Agent</span>
                     <Badge variant="outline" className="text-[11px] bg-accent/10 text-accent border-accent/20">
-                      Live Sandbox
+                      Simulation
                     </Badge>
                   </div>
                   <div className="text-xs text-muted-foreground flex items-center gap-2 mt-0.5">
                     <Database className="h-3 w-3 text-primary" />
-                    <span>PostgreSQL & RAG Connected</span>
+                    <span>Sample data</span>
                   </div>
                 </div>
               </div>
@@ -194,9 +194,9 @@ const Hero = () => {
                 <div className="text-right">
                   <div className="text-xs font-mono font-bold text-accent flex items-center gap-1 justify-end">
                     <Zap className="h-3 w-3" />
-                    {latencyMs}ms Latency
+                    Voice + text
                   </div>
-                  <div className="text-[11px] text-muted-foreground">Neural Voice Active</div>
+                  <div className="text-[11px] text-muted-foreground">Browser audio</div>
                 </div>
                 {isPlayingAudio && (
                   <Button variant="ghost" size="sm" onClick={stopAudio} className="h-8 w-8 p-0 text-destructive">
@@ -294,24 +294,9 @@ const Hero = () => {
             </div>
           </div>
 
-          {/* Floating Key Performance Stats */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mt-8">
-            <div className="bg-card/70 backdrop-blur-sm rounded-xl p-4 border border-border text-center shadow-soft">
-              <div className="text-2xl sm:text-3xl font-extrabold text-primary">&lt;300ms</div>
-              <div className="text-xs text-muted-foreground font-medium mt-1">Voice Latency</div>
-            </div>
-            <div className="bg-card/70 backdrop-blur-sm rounded-xl p-4 border border-border text-center shadow-soft">
-              <div className="text-2xl sm:text-3xl font-extrabold text-accent">99.2%</div>
-              <div className="text-xs text-muted-foreground font-medium mt-1">Resolution Rate</div>
-            </div>
-            <div className="bg-card/70 backdrop-blur-sm rounded-xl p-4 border border-border text-center shadow-soft">
-              <div className="text-2xl sm:text-3xl font-extrabold text-foreground">50+</div>
-              <div className="text-xs text-muted-foreground font-medium mt-1">Languages Supported</div>
-            </div>
-            <div className="bg-card/70 backdrop-blur-sm rounded-xl p-4 border border-border text-center shadow-soft">
-              <div className="text-2xl sm:text-3xl font-extrabold text-primary">₹0.00</div>
-              <div className="text-xs text-muted-foreground font-medium mt-1">Base Voice Engine Cost</div>
-            </div>
+          <div className="mt-6 text-center text-sm text-muted-foreground">
+            Try your own documents and appointments in the{" "}
+            <Link className="font-semibold text-primary underline underline-offset-4" to="/dashboard">company dashboard</Link>.
           </div>
         </div>
       </div>
