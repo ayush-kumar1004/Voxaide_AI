@@ -3,6 +3,8 @@ import { expect, test } from "@playwright/test";
 test("dashboard navigation fits phone, tablet and desktop", async ({page}) => {
   const errors: string[] = [];
   const cancellations: unknown[] = [];
+  const companyId = "cmp_1234567890abcdef1234567890abcdef";
+  let workspaceAttempts = 0;
   const version = "2026-12-20T00:00:00+00:00";
   page.on("pageerror", err => errors.push(err.message));
   await page.route("**/*", route => {
@@ -17,6 +19,15 @@ test("dashboard navigation fits phone, tablet and desktop", async ({page}) => {
       `
     });
     if (!url.pathname.startsWith("/api/")) return route.continue();
+    if (url.pathname.endsWith("/workspace")) {
+      workspaceAttempts++;
+      return workspaceAttempts === 1
+        ? route.fulfill({status: 502})
+        : route.fulfill({json: {company_id: companyId}});
+    }
+    if (url.pathname.endsWith("/quota")) {
+      return route.fulfill({json: {plan_name: "Starter", quotas: {agents_used: 1, max_agents: 1}}});
+    }
     if (url.pathname.endsWith("/appointments/apt_demo/cancel")) {
       cancellations.push(route.request().postDataJSON().expected_version);
       return route.fulfill({json:{}});
@@ -26,12 +37,17 @@ test("dashboard navigation fits phone, tablet and desktop", async ({page}) => {
       start_time:"2099-01-05T06:30:00Z", timezone:"Asia/Kolkata", updated_at:version,
       service:"Dental exam", status:cancellations.length ? "cancelled" : "scheduled",
     }]}});
-    return route.fulfill({json: {company_id:"demo_company", plan_name:"Starter", agents:[],
+    return route.fulfill({json: {company_id:companyId, plan_name:"Starter", agents:[],
       appointments:[], conversations:[], documents:[], phone_numbers:[], call_logs:[]}});
   });
   await page.goto("/dashboard");
   const tabs = page.getByRole("tab");
   await expect(tabs).toHaveCount(8);
+  expect(workspaceAttempts).toBe(2);
+  await page.getByRole("tab", {name:"Agents", exact:true}).click();
+  await page.getByPlaceholder("e.g. Maya - Inbound Sales").fill("Extra agent");
+  await expect(page.getByText("Your Starter plan allows 1 agent. You’ve reached that limit.")).toBeVisible();
+  await expect(page.getByRole("button", {name:"Deploy Agent to Workspace"})).toBeDisabled();
   const issues: string[] = [];
   for (const width of [320, 390, 768, 1024, 1440]) {
     await page.setViewportSize({width, height:844});

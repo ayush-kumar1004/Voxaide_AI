@@ -401,8 +401,10 @@ const Dashboard = ({ companyId }: { companyId: string }) => {
           allowed_tables: ["orders"]
         });
         loadAgents(companyId);
+        loadQuota(companyId);
       } else {
         toast({ title: "Error", description: data.error || "Could not create agent.", variant: "destructive" });
+        if (res.status === 403) loadQuota(companyId);
       }
     } catch (err) {
       toast({ title: "Error", description: "Failed to create agent.", variant: "destructive" });
@@ -439,6 +441,8 @@ const Dashboard = ({ companyId }: { companyId: string }) => {
 
   // Phase 3: Quota Data State
   const [quotaData, setQuotaData] = useState<{plan_name:string; quotas:Record<string, number>} | null>(null);
+  const agentLimitReached = quotaData?.quotas != null &&
+    quotaData.quotas.agents_used >= quotaData.quotas.max_agents;
 
   const loadQuota = useCallback(async (targetCompany = companyId) => {
     try {
@@ -1167,12 +1171,18 @@ const Dashboard = ({ companyId }: { companyId: string }) => {
                   </div>
                   <Button
                     onClick={handleCreateAgent}
-                    disabled={isCreatingAgent || !newAgent.agent_name.trim()}
+                    disabled={isCreatingAgent || agentLimitReached || !newAgent.agent_name.trim()}
                     className="bg-primary text-white hover:bg-primary-hover shadow-soft"
                   >
                     {isCreatingAgent ? <RefreshCw className="mr-2 h-4 w-4 animate-spin" /> : <Check className="mr-2 h-4 w-4" />}
                     Deploy Agent to Workspace
                   </Button>
+                  {agentLimitReached && (
+                    <p className="mt-2 text-sm text-muted-foreground">
+                      Your {quotaData.plan_name} plan allows {quotaData.quotas.max_agents} {quotaData.quotas.max_agents === 1 ? "agent" : "agents"}.
+                      {" "}You’ve reached that limit.
+                    </p>
+                  )}
                 </div>
               </Card>
             </TabsContent>
@@ -1574,11 +1584,11 @@ const Dashboard = ({ companyId }: { companyId: string }) => {
             {/* 2. Appointments Tab */}
             <TabsContent value="appointments" className="space-y-6">
               <Card className="p-6">
-                <div className="flex items-center justify-between mb-6">
+                <div className="flex flex-wrap items-start justify-between gap-3 mb-6">
                   <div>
                     <h2 className="text-xl font-semibold">Scheduled Appointments</h2>
                     <p className="text-sm text-muted-foreground">
-                      Confirmed appointments for <code className="font-mono text-primary">{companyId}</code>.
+                      Confirmed appointments for <code className="font-mono text-primary break-all">{companyId}</code>.
                     </p>
                   </div>
                   <Button variant="outline" size="sm" onClick={() => loadAppointments(companyId)}>
@@ -1651,10 +1661,10 @@ const Dashboard = ({ companyId }: { companyId: string }) => {
             {/* 3. Conversations Tab */}
             <TabsContent value="conversations" className="space-y-6">
               <Card className="p-6">
-                <div className="flex items-center justify-between mb-6">
+                <div className="flex flex-wrap items-start justify-between gap-3 mb-6">
                   <div>
                     <h2 className="text-xl font-semibold">Conversations & Caller Logs</h2>
-                    <p className="text-sm text-muted-foreground">Turn-by-turn customer interaction history for {companyId}.</p>
+                    <p className="text-sm text-muted-foreground">Turn-by-turn customer interaction history for <span className="break-all">{companyId}</span>.</p>
                   </div>
                   <Button variant="outline" size="sm" onClick={() => loadConversations(companyId)}>
                     <RefreshCw className="h-3.5 w-3.5 mr-1" /> Refresh

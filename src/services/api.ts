@@ -18,7 +18,16 @@ export async function apiFetch(url: string, options: RequestInit = {}) {
 }
 
 export async function resolveWorkspace(): Promise<string> {
-  const response = await apiFetch(apiBaseUrl + "/api/companies/workspace", { method: "POST" });
+  const user = auth.currentUser;
+  const url = apiBaseUrl + "/api/companies/workspace";
+  let response = await apiFetch(url, { method: "POST" });
+  // The server assigns each user a deterministic workspace ID, so startup can be retried.
+  for (const delay of [1000, 2500]) {
+    if (![502, 503, 504].includes(response.status)) break;
+    await new Promise(resolve => window.setTimeout(resolve, delay));
+    if (auth.currentUser !== user) throw new Error("Sign-in changed");
+    response = await apiFetch(url, { method: "POST" });
+  }
   if (!response.ok) throw new Error("Workspace unavailable");
   const { company_id } = await response.json();
   if (typeof company_id !== "string" || !/^[a-zA-Z0-9_-]+$/.test(company_id))
