@@ -34,7 +34,7 @@ def test_streamed_voice_and_retrieval(monkeypatch, language, spoken, expected):
     }]}))
     monkeypatch.setattr(chat.agent_orchestrator.llm, "generate", Mock(side_effect=RuntimeError()))
     speech = Mock(return_value="/static/audio/fixture.mp3")
-    monkeypatch.setattr(chat.audio_service, "synthesize_speech_url", speech)
+    monkeypatch.setattr(chat.audio_service, "queue_playback", speech)
     server = make_server("127.0.0.1", 0, app, threaded=True)
     worker = Thread(target=server.serve_forever, daemon=True)
     worker.start()
@@ -65,7 +65,6 @@ def test_streamed_voice_and_retrieval(monkeypatch, language, spoken, expected):
             assert expected in reply["response"] and "18 months" not in reply["response"]
             assert json.loads(socket.receive(timeout=5))["type"] == "audio"
             assert speech.call_args.kwargs["lang_code"] == language.split("-")[0]
-            assert speech.call_args.kwargs["interactive_voice"] is True
             print(f"VOICE {language}: transcript {(transcribed-start)*1000:.1f} ms, reply {(answered-start)*1000:.1f} ms")
         finally:
             with suppress(ConnectionClosed):
@@ -95,18 +94,57 @@ def test_voice_provider_budget_is_shared_and_expires(monkeypatch):
     assert provider.call_args.kwargs["timeout"] == (5, 30)
 
 
-def test_interactive_voice_uses_browser_when_server_speech_stalls(monkeypatch):
+def test_no_server_audio_allows_browser_speech_fallback(monkeypatch):
     import edge_tts
-    import gtts
 
     async def unavailable(*args):
-        raise TimeoutError
+        yield {"type": "SentenceBoundary"}
 
-    secondary = Mock()
-    monkeypatch.setattr(edge_tts.Communicate, "save", unavailable)
-    monkeypatch.setattr(gtts, "gTTS", secondary)
-    assert chat.audio_service.synthesize_speech_url("Hello", interactive_voice=True) is None
-    secondary.assert_not_called()
+    monkeypatch.setattr(edge_tts.Communicate, "stream", unavailable)
+    audio_url = chat.audio_service.queue_playback("Hello", base_url="", lang_code="en", voice_model=None)
+    assert app.test_client().get(audio_url).status_code == 404
+
+
+def test_live_audio_reaches_player_before_synthesis_finishes(monkeypatch):
+    import edge_tts
+    chunks = []
+
+    async def synthesizer(self):
+        yield {"type": "audio", "data": b"first"}
+        chunks.append("continued")
+        yield {"type": "audio", "data": b"second"}
+
+    monkeypatch.setattr(edge_tts.Communicate, "stream", synthesizer)
+    audio_url = chat.audio_service.queue_playback("Hello", base_url="", lang_code="en", voice_model=None)
+    client = app.test_client()
+    assert client.get(audio_url.split("?")[0]).status_code == 403
+    with client.get(audio_url, buffered=False) as response:
+        assert response.status_code == 200
+        audio = iter(response.response)
+        assert next(audio) == b"first"
+        assert chunks == []
+        assert list(audio) == [b"second"]
+    with client.get(audio_url) as replay:
+        assert replay.data == b"firstsecond"
+
+
+def test_recognition_retries_one_provider_timeout_with_remaining_budget(monkeypatch):
+    clock = Mock(side_effect=[100, 100, 100, 104])
+    monkeypatch.setattr(gemini_http, "monotonic", clock)
+    success = Mock(status_code=200)
+    success.json.return_value = {"candidates": []}
+    request = Mock(side_effect=[requests.ReadTimeout(), success])
+    monkeypatch.setattr(gemini_http.requests, "post", request)
+    assert transcription.recognize("fixture", "gemini", {}) == {"candidates": []}
+    assert [call.kwargs["timeout"].total for call in request.call_args_list] == [4, 6]
+
+
+def test_recognition_does_not_retry_quota_errors(monkeypatch):
+    invoke = Mock(side_effect=gemini_http.ProviderError(429))
+    monkeypatch.setattr(transcription, "invoke", invoke)
+    with pytest.raises(gemini_http.ProviderError):
+        transcription.recognize("fixture", "gemini", {})
+    invoke.assert_called_once()
 
 
 def test_empty_workspace_does_not_embed_question(monkeypatch, tmp_path):

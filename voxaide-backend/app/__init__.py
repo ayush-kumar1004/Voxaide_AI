@@ -1,7 +1,8 @@
 import os
 import json
 from datetime import datetime
-from flask import Flask, g, request, jsonify, send_from_directory
+from pathlib import Path
+from flask import Flask, Response, g, request, jsonify, send_from_directory
 from flask_cors import CORS
 from app.core.release import frontend_origins, ready
 import firebase_admin
@@ -64,6 +65,23 @@ def create_app():
         from app.services.audio_service import audio_service, valid_playback
         if not valid_playback(filename, request.args.get("token", "")):
             return jsonify(error="Invalid or expired audio link"), 403
+        if not (Path(audio_service.static_audio_dir) / filename).is_file():
+            if request.method == "HEAD":
+                return Response(status=200 if audio_service.playback_pending(filename) else 404,
+                                mimetype="audio/mpeg", headers={"Cache-Control": "private, no-store"})
+            stream = audio_service.stream_playback(filename)
+            first = next(stream, None)
+            if first is None:
+                return jsonify(error="Audio unavailable"), 404
+
+            def audio_chunks():
+                yield first
+                yield from stream
+
+            response = Response(audio_chunks(), mimetype="audio/mpeg",
+                                headers={"Cache-Control": "private, no-store"})
+            response.call_on_close(stream.close)
+            return response
         try:
             response = send_from_directory(audio_service.static_audio_dir, filename)
             response.headers["Cache-Control"] = "private, no-store"

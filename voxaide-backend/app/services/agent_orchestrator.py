@@ -192,7 +192,10 @@ class AgentOrchestrator:
             "Never invent names, dates, phone numbers or record identifiers."
         )
         if request.channel == "web_voice":
-            system_prompt += "\nKeep spoken replies brief unless the caller requests more detail."
+            system_prompt += (
+                "\nStart spoken replies with the direct answer. For simple questions, keep the answer and any "
+                "follow-up to one short sentence each unless the caller requests more detail."
+            )
 
         # 9. Invoke LLM Provider
         executed_tools = []

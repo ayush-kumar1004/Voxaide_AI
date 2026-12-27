@@ -5,7 +5,7 @@ from contextlib import nullcontext
 from flask import g, jsonify, request
 
 from app.providers.gemini_http import deadline_after
-from app.providers.transcription import SpeechUnavailable, transcribe as transcribe_audio
+from app.providers.transcription import SpeechUnavailable, transcribe
 from app.services.actions import decide
 from app.services.agent_orchestrator import AgentRequest, agent_orchestrator
 from app.services.audio_service import audio_service
@@ -16,11 +16,6 @@ from app.core.monitoring import limited
 
 class InvalidTurn(ValueError):
     pass
-
-
-def transcribe(audio):
-    with deadline_after(10):
-        return transcribe_audio(audio)
 
 
 def owned_thread(company_id, thread_id):
@@ -125,8 +120,10 @@ def reply_audio(company_id, text, language, agent_id=None, *, interactive_voice=
         base = base.replace("http://", "https://")
     try:
         agent = company_service.get_agent(company_id, agent_id=agent_id)
+        if interactive_voice:
+            return audio_service.queue_playback(text, base_url=base, lang_code=language, voice_model=agent.voice_model)
         return audio_service.synthesize_speech_url(
             text=text, base_url=base, lang_code=language, voice_model=agent.voice_model,
-            interactive_voice=interactive_voice)
+        )
     except Exception:
         return None

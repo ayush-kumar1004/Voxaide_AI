@@ -14,6 +14,7 @@ from simple_websocket import ConnectionClosed
 from app.api import chat
 from app.core.monitoring import limited
 from app.core.logging import logger
+from app.providers.gemini_http import ProviderError
 from app.providers.transcription import SpeechUnavailable
 from app.services.company_service import company_service
 
@@ -91,8 +92,10 @@ def install_browser_voice(app, origins):
             except ValueError as error:
                 send("error", error=str(error))
                 return
-            except SpeechUnavailable:
-                logger.warning("Voice transcription unavailable", duration_ms=round((monotonic() - stopped) * 1000))
+            except SpeechUnavailable as error:
+                cause = error.__cause__
+                logger.warning("Voice transcription unavailable", duration_ms=round((monotonic() - stopped) * 1000),
+                               provider_status=cause.status if isinstance(cause, ProviderError) else None)
                 send("error", error="Transcription unavailable. Please type your question.")
                 return
             transcribed = monotonic()
@@ -108,7 +111,7 @@ def install_browser_voice(app, origins):
             logger.info("Voice turn stages",
                         recognition_ms=round((transcribed - stopped) * 1000),
                         answer_ms=round((answered - transcribed) * 1000),
-                        synthesis_ms=round((monotonic() - answered) * 1000),
+                        audio_queue_ms=round((monotonic() - answered) * 1000),
                         server_audio=bool(url))
             send("audio", url=url)
         except ConnectionClosed:

@@ -59,7 +59,10 @@ const CustomerChat = ({ companyId }: { companyId: string }) => {
   const stopPlayback = () => {
     if (audio.current) {
       audio.current.onerror = null;
+      audio.current.onended = null;
       audio.current.pause();
+      audio.current.removeAttribute("src");
+      audio.current.load();
       audio.current = null;
     }
     window.speechSynthesis?.cancel();

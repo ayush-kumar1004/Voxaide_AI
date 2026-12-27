@@ -1,10 +1,13 @@
+import asyncio
 import secrets
 from itsdangerous import BadData, URLSafeTimedSerializer
 import os
 import uuid
 import time
 import re
+from contextlib import suppress
 from pathlib import Path
+from threading import BoundedSemaphore, Lock
 import requests
 from typing import Optional
 from app.core.logging import logger
@@ -27,6 +30,17 @@ def valid_playback(filename, token):
         return False
 
 
+def edge_voice_for(voice_model, lang_code):
+    selected = voice_model or os.environ.get("EDGE_TTS_VOICE", "en-US-JennyNeural")
+    if len(selected) < 30 and "Neural" in selected:
+        return selected
+    if lang_code.startswith("hi"):
+        return "hi-IN-SwaraNeural"
+    if lang_code.startswith("in"):
+        return "en-IN-NeerjaNeural"
+    return "en-US-JennyNeural"
+
+
 class AudioService:
     """
     Unified Audio & Speech synthesis service.
@@ -36,12 +50,92 @@ class AudioService:
     def __init__(self, static_audio_dir: Optional[str] = None):
         self.static_audio_dir = static_audio_dir or DEFAULT_STATIC_AUDIO_DIR
         os.makedirs(self.static_audio_dir, exist_ok=True)
+        self._playback_lock = Lock()
+        self._pending_playback = {}
+        self._stream_slots = BoundedSemaphore(3)
+
+    def queue_playback(self, text, *, base_url, lang_code, voice_model):
+        if not text.strip() or len(text) > 8000:
+            return None
+        now = time.monotonic()
+        filename = f"speech_{uuid.uuid4().hex}.mp3"
+        voice = edge_voice_for(voice_model, lang_code)
+        with self._playback_lock:
+            self._pending_playback = {
+                name: item for name, item in self._pending_playback.items() if item[0] > now
+            }
+            if len(self._pending_playback) >= 128:
+                return None
+            self._pending_playback[filename] = (now + 90, text, voice)
+        self.purge_expired()
+        return playback_url(base_url, filename)
+
+    def playback_pending(self, filename):
+        with self._playback_lock:
+            item = self._pending_playback.get(filename)
+            return item is not None and item[0] > time.monotonic()
+
+    def stream_playback(self, filename):
+        """Yield audio as the provider produces it and cache complete files for replay."""
+        if not self._stream_slots.acquire(blocking=False):
+            return
+        started = time.monotonic()
+        loop = None
+        provider = None
+        temporary = None
+        sent_audio = False
+        try:
+            with self._playback_lock:
+                pending = self._pending_playback.pop(filename, None)
+            if not pending or pending[0] < started:
+                return
+
+            import edge_tts
+
+            _, text, voice = pending
+            provider = edge_tts.Communicate(text, voice, connect_timeout=3, receive_timeout=5).stream()
+            loop = asyncio.new_event_loop()
+            target = Path(self.static_audio_dir) / filename
+            temporary = target.with_suffix(".part")
+            with temporary.open("wb") as output:
+                while True:
+                    limit = (12 if sent_audio else 5) - (time.monotonic() - started)
+                    if limit <= 0:
+                        raise TimeoutError
+                    try:
+                        event = loop.run_until_complete(asyncio.wait_for(anext(provider), timeout=limit))
+                    except StopAsyncIteration:
+                        break
+                    if event["type"] != "audio" or not event["data"]:
+                        continue
+                    output.write(event["data"])
+                    if not sent_audio:
+                        logger.info("Voice audio stream started", duration_ms=round((time.monotonic() - started) * 1000))
+                        sent_audio = True
+                    yield event["data"]
+            if sent_audio:
+                os.replace(temporary, target)
+        except Exception as exc:
+            logger.warning("Voice audio stream interrupted", failure=type(exc).__name__, started_audio=sent_audio)
+            if sent_audio:
+                raise RuntimeError("Voice audio stream interrupted") from None
+        finally:
+            if loop is not None:
+                try:
+                    with suppress(Exception):
+                        loop.run_until_complete(provider.aclose())
+                finally:
+                    loop.close()
+            if temporary is not None:
+                with suppress(OSError):
+                    temporary.unlink(missing_ok=True)
+            self._stream_slots.release()
 
     def purge_expired(self):
         """Only prune Voxaide playback files older than their signed link and grace period."""
         cutoff = time.time() - 1800
-        for entry in Path(self.static_audio_dir).glob("speech_*.mp3"):
-            if not re.fullmatch(r"speech_[0-9a-f]{32}\.mp3", entry.name):
+        for entry in Path(self.static_audio_dir).glob("speech_*"):
+            if not re.fullmatch(r"speech_[0-9a-f]{32}\.(mp3|part)", entry.name):
                 continue
             try:
                 if not entry.is_symlink() and entry.is_file() and entry.stat().st_mtime < cutoff:
@@ -58,8 +152,6 @@ class AudioService:
         provider: Optional[str] = None,
         elevenlabs_api_key: Optional[str] = None,
         elevenlabs_voice_id: Optional[str] = None,
-        *,
-        interactive_voice: bool = False,
     ) -> Optional[str]:
         """
         Synthesizes text into an MP3 file using ElevenLabs (voice cloning) or Edge-TTS (zero-cost).
@@ -101,34 +193,18 @@ class AudioService:
 
         # 2. High-quality zero-cost Microsoft Edge Neural TTS
         try:
-            import asyncio
             import edge_tts
-
-            edge_voice = voice_model or os.environ.get("EDGE_TTS_VOICE", "en-US-JennyNeural")
-            # If voice_model was an elevenlabs id, fall back to clean neural voice
-            if len(edge_voice) < 30 and ("Neural" in edge_voice):
-                pass
-            elif lang_code.startswith("hi"):
-                edge_voice = "hi-IN-SwaraNeural"
-            elif lang_code.startswith("in"):
-                edge_voice = "en-IN-NeerjaNeural"
-            else:
-                edge_voice = "en-US-JennyNeural"
+            edge_voice = edge_voice_for(voice_model, lang_code)
 
             async def run_edge_tts():
                 communicate = edge_tts.Communicate(text, edge_voice)
-                await asyncio.wait_for(communicate.save(filepath), timeout=5 if interactive_voice else 15)
+                await asyncio.wait_for(communicate.save(filepath), timeout=15)
 
             asyncio.run(run_edge_tts())
             if os.path.exists(filepath) and os.path.getsize(filepath) > 0:
                 return filepath
         except Exception as edge_err:
-            logger.warning("Edge-TTS synthesis unavailable", interactive_voice=interactive_voice,
-                           failure=type(edge_err).__name__)
-
-        if interactive_voice:
-            # The browser can read the reply without waiting on a second network provider.
-            return None
+            logger.warning("Edge-TTS synthesis unavailable", failure=type(edge_err).__name__)
 
         # 3. Secondary fallback to gTTS
         try:
@@ -150,8 +226,6 @@ class AudioService:
         provider: Optional[str] = None,
         elevenlabs_api_key: Optional[str] = None,
         elevenlabs_voice_id: Optional[str] = None,
-        *,
-        interactive_voice: bool = False,
     ) -> Optional[str]:
         """Synthesizes speech and returns a public URL for TwiML or web audio playback."""
         filepath = self.synthesize_to_file(
@@ -161,7 +235,6 @@ class AudioService:
             provider=provider,
             elevenlabs_api_key=elevenlabs_api_key,
             elevenlabs_voice_id=elevenlabs_voice_id,
-            interactive_voice=interactive_voice,
         )
         if not filepath:
             return None
