@@ -94,7 +94,7 @@ def chat_turn(company_id):
     return jsonify(result)
 
 
-def answer_turn(company_id, message, language, voice, thread_id, agent_id, *, voice_fact=None):
+def answer_turn(company_id, message, language, voice, thread_id, agent_id, *, voice_fact=None, voice_chunks=()):
     if not isinstance(message, str) or not 1 <= len(message.strip()) <= 4000:
         raise InvalidTurn("Send a message of 1–4000 characters")
     if agent_id is not None and not isinstance(agent_id, str):
@@ -107,10 +107,12 @@ def answer_turn(company_id, message, language, voice, thread_id, agent_id, *, vo
             agent_id=agent_id, conversation_id=thread_id, channel=channel,
             metadata={"channel": channel, "language": language},
         )
-        response = agent_orchestrator.process(turn, voice_fact=voice_fact) if voice_fact else agent_orchestrator.process(turn)
+        response = (agent_orchestrator.process(turn, voice_fact=voice_fact, voice_chunks=voice_chunks)
+                    if voice_fact or voice_chunks else agent_orchestrator.process(turn))
 
     g.reply_voice_model = response.metadata.get("voice_model")
     g.reply_direct_quote = response.metadata.get("direct_quote", False)
+    g.reply_spoken_text = response.metadata.get("spoken_text")
 
     return dict(response=response.text, action_id=response.metadata.get("action_id"), user_message=message.strip(), channel=channel,
                    conversation_id=response.conversation_id, audio_url=None,
@@ -127,8 +129,10 @@ def reply_audio(company_id, text, language, agent_id=None, *, interactive_voice=
         if voice_model is None:
             voice_model = company_service.get_agent(company_id, agent_id=agent_id).voice_model
         if progressive:
-            if g.get("reply_direct_quote"):
-                cached = audio_service.cached_price_audio(company_id, text, base, language, voice_model)
+            spoken = g.get("reply_spoken_text")
+            if spoken or g.get("reply_direct_quote"):
+                text = spoken or text
+                cached = audio_service.cached_reply_audio(company_id, text, base, language, voice_model)
                 if cached:
                     return cached
             return audio_service.queue_playback(text, base_url=base, lang_code=language, voice_model=voice_model)

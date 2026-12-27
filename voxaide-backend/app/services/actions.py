@@ -8,10 +8,12 @@ from app.services.db_connector_service import postgres_service
 MUTATIONS = {"book_appointment", "cancel_appointment", "reschedule_appointment"}
 
 
-def allowed_tools(registry, request):
+def allowed_tools(registry, request, *, only=None):
     if request.channel == "web_widget":
         return []
     schemas = registry.get_schemas()
+    if only:
+        schemas = [schema for schema in schemas if schema["name"] == only]
     if request.channel == "phone":
         allowed = {"check_availability", "escalate_to_human"}
         if request.metadata.get("verified_call"):
@@ -19,6 +21,8 @@ def allowed_tools(registry, request):
         return [s for s in schemas if s["name"] in allowed]
     if request.role not in ("owner", "admin"):
         return [s for s in schemas if s["name"] != "query_company_database"]
+    if not any(schema["name"] == "query_company_database" for schema in schemas):
+        return schemas
     try:
         config = postgres_service.load(request.company_id)
     except Exception:

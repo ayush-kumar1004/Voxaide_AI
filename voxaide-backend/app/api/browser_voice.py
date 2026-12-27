@@ -3,6 +3,7 @@ import io
 import json
 import re
 import wave
+from itertools import islice
 from threading import BoundedSemaphore
 from time import monotonic
 
@@ -19,7 +20,8 @@ from app.providers.live_transcription import open_live_transcription
 from app.providers.transcription import SpeechUnavailable, transcribe_with_facts
 from app.services.company_service import company_service
 from app.services.knowledge_service import knowledge_service
-from app.services.voice_facts import price_facts, match_price_fact
+from app.services.voice_booking import parse_booking_slot, spoken_booking_review
+from app.services.voice_facts import exclusion_facts, price_facts, match_price_fact
 
 
 def install_browser_voice(app, origins):
@@ -28,9 +30,9 @@ def install_browser_voice(app, origins):
     app.config["SOCK_SERVER_OPTIONS"] = {"max_message_size": 65536, "ping_interval": 25}
     sock = Sock(app)
 
-    def workspace_facts(company_id):
+    def workspace_chunks(company_id):
         try:
-            return price_facts(knowledge_service.vector_store.small_workspace_chunks(company_id))
+            return knowledge_service.vector_store.small_workspace_chunks(company_id)
         except Exception as error:
             logger.warning("Could not prepare voice price facts", failure=type(error).__name__)
             return ()
@@ -80,19 +82,21 @@ def install_browser_voice(app, origins):
                 return
             send("ready")
             live = open_live_transcription(rate)
-            if thread_id is None and not app.config["TESTING"]:
-                candidates = workspace_facts(company_id)[:2]
-                if candidates:
-                    try:
-                        voice_model = company_service.get_agent(company_id).voice_model
-                        for item in candidates:
-                            quote = item["quote"]
-                            language = "hi" if re.search(r"[\u0900-\u097f]", quote) else "en"
-                            chat.audio_service.warm_price_audio(company_id, quote, language, voice_model)
-                    except Exception as error:
-                        logger.warning("Could not prepare price audio", failure=type(error).__name__)
+            voice_model = None
+            if not app.config["TESTING"]:
+                try:
+                    voice_model = company_service.get_agent(company_id).voice_model
+                    chunks = workspace_chunks(company_id)
+                    candidates = price_facts(chunks) if thread_id is None else exclusion_facts(chunks)
+                    for item in islice(candidates, 2):
+                        quote = item["quote"]
+                        language = "hi" if re.search(r"[\u0900-\u097f]", quote) else "en"
+                        chat.audio_service.warm_reply_audio(company_id, quote, language, voice_model)
+                except Exception as error:
+                    logger.warning("Could not prepare reply audio", failure=type(error).__name__)
             pcm = bytearray()
             last_preview = ""
+            warmed_booking = False
             deadline = monotonic() + 92
             while monotonic() < deadline:
                 frame = socket.receive(timeout=min(8, max(0, deadline - monotonic())))
@@ -108,6 +112,11 @@ def install_browser_voice(app, origins):
                     if live.preview and live.preview != last_preview:
                         last_preview = live.preview
                         send("partial_transcript", text=last_preview)
+                        if voice_model and not warmed_booking and (slot := parse_booking_slot(last_preview)):
+                            warmed_booking = True
+                            chat.audio_service.warm_reply_audio(
+                                company_id, spoken_booking_review(slot[0]), "en", voice_model,
+                            )
             else:
                 send("error", error="Recording timed out.")
                 return
@@ -117,7 +126,8 @@ def install_browser_voice(app, origins):
                 wav.writeframes(pcm)
             stopped = monotonic()
             try:
-                facts = workspace_facts(company_id) if thread_id is None else ()
+                chunks = workspace_chunks(company_id)
+                facts = price_facts(chunks) if thread_id is None else ()
                 final = live.finish() if live else None
                 if live:
                     live.close()
@@ -141,7 +151,8 @@ def install_browser_voice(app, origins):
             transcribed = monotonic()
             send("transcript", text=message)
             try:
-                result = chat.answer_turn(company_id, message, language, True, thread_id, None, voice_fact=fact)
+                result = chat.answer_turn(company_id, message, language, True, thread_id, None,
+                                          voice_fact=fact, voice_chunks=chunks)
             except chat.InvalidTurn as error:
                 send("error", error=str(error))
                 return

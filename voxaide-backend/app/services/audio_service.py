@@ -54,19 +54,19 @@ class AudioService:
         self._pending_playback = {}
         self._stream_slots = BoundedSemaphore(3)
         self._warm_slots = BoundedSemaphore(2)
-        self._fact_files = {}
+        self._prepared_replies = {}
 
-    def warm_price_audio(self, company_id, quote, lang_code, voice_model):
-        """Generate a short, verified quote while an authenticated user is speaking."""
+    def warm_reply_audio(self, company_id, quote, lang_code, voice_model):
+        """Prepare a short trusted reply while the caller is speaking."""
         voice = edge_voice_for(voice_model, lang_code)
         key = (company_id, quote, voice)
         with self._playback_lock:
             now = time.monotonic()
-            self._fact_files = {k: v for k, v in self._fact_files.items() if v[0] > now}
-            if key in self._fact_files or len(self._fact_files) >= 96 or not self._warm_slots.acquire(False):
+            self._prepared_replies = {k: v for k, v in self._prepared_replies.items() if v[0] > now}
+            if key in self._prepared_replies or len(self._prepared_replies) >= 96 or not self._warm_slots.acquire(False):
                 return
             filename = f"speech_{uuid.uuid4().hex}.mp3"
-            self._fact_files[key] = (now + 900, filename)
+            self._prepared_replies[key] = (now + 900, filename)
             self._pending_playback[filename] = (now + 90, quote, voice)
 
         def prepare():
@@ -79,21 +79,21 @@ class AudioService:
             finally:
                 with self._playback_lock:
                     if not (Path(self.static_audio_dir) / filename).is_file():
-                        self._fact_files.pop(key, None)
+                        self._prepared_replies.pop(key, None)
                 self._warm_slots.release()
 
         try:
             Thread(target=prepare, daemon=True).start()
         except RuntimeError:
             with self._playback_lock:
-                self._fact_files.pop(key, None)
+                self._prepared_replies.pop(key, None)
                 self._pending_playback.pop(filename, None)
             self._warm_slots.release()
 
-    def cached_price_audio(self, company_id, quote, base_url, lang_code, voice_model):
+    def cached_reply_audio(self, company_id, quote, base_url, lang_code, voice_model):
         key = (company_id, quote, edge_voice_for(voice_model, lang_code))
         with self._playback_lock:
-            item = self._fact_files.get(key)
+            item = self._prepared_replies.get(key)
         if item and item[0] > time.monotonic() and (Path(self.static_audio_dir) / item[1]).is_file():
             return playback_url(base_url, item[1])
         return None

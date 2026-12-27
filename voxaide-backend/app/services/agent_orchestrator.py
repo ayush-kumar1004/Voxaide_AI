@@ -1,6 +1,7 @@
 from app.core.relevance import models, tokens
 from app.services.actions import MUTATIONS, allowed_tools, propose
-from app.services.voice_facts import is_simple_price_question
+from app.services.voice_facts import is_simple_price_question, match_price_followup
+from app.services.voice_booking import is_explicit_booking_request, parse_booking_request, spoken_booking_review
 import re
 from app.models.conversation import Message
 import time
@@ -8,7 +9,7 @@ from time import monotonic
 from typing import Optional, Dict, Any, List
 from dataclasses import dataclass, field
 from app.models.company import AgentConfig, workspace_agent_instructions
-from app.providers.base import LLMProvider, LLMResponse
+from app.providers.base import LLMProvider, LLMResponse, ToolCallRequest
 from app.providers.gemini_http import ProviderError
 from app.providers.gemini_provider import GeminiProvider
 from app.services.company_service import company_service, CompanyService
@@ -109,7 +110,7 @@ class AgentOrchestrator:
 
         return ""
 
-    def process(self, request: AgentRequest, *, voice_fact=None) -> AgentResponse:
+    def process(self, request: AgentRequest, *, voice_fact=None, voice_chunks=()) -> AgentResponse:
         start_time = time.time()
         logger.info(
             "Agent request received",
@@ -130,9 +131,8 @@ class AgentOrchestrator:
 
         # 2. Load dynamic company agent configuration (dispatches to specific agent if specified)
         agent_config = self.company_svc.get_agent(request.company_id, agent_id=request.agent_id)
-        direct_quote = (
-            voice_fact["quote"]
-            if voice_fact and request.channel == "web_voice" and request.conversation_id is None
+        default_voice_behavior = (
+            request.channel == "web_voice"
             and agent_config.status == "active"
             and agent_config.personality == AgentConfig.model_fields["personality"].default
             and agent_config.language == AgentConfig.model_fields["language"].default
@@ -140,6 +140,10 @@ class AgentOrchestrator:
                 AgentConfig.model_fields["system_instructions"].default,
                 workspace_agent_instructions(company.name),
             )
+        )
+        direct_quote = (
+            voice_fact["quote"]
+            if default_voice_behavior and voice_fact and request.conversation_id is None
             and is_simple_price_question(request.message)
             and models(tokens(request.message)).issubset(tokens(voice_fact["quote"]))
             else None
@@ -159,6 +163,16 @@ class AgentOrchestrator:
             company_id=request.company_id,
             limit=max(1, min(50, agent_config.max_context_turns)) * 2
         ) if request.conversation_id else []
+        price_context = None
+        if direct_quote:
+            price_context = {key: voice_fact.get(key) for key in ("document_id", "chunk_id", "quote")}
+        if default_voice_behavior and history and voice_chunks and not conversation.pending:
+            if followup := match_price_followup(request.message, history[-1], voice_chunks):
+                voice_fact, price_context = followup
+                direct_quote = voice_fact["quote"]
+        booking_request = request.channel == "web_voice" and is_explicit_booking_request(request.message)
+        booking = (parse_booking_request(request.message)
+                   if booking_request and default_voice_behavior and not conversation.pending else None)
 
         # Carry forward recent user topics for elliptical follow-ups. Never use
         # previous assistant answers as reference facts or retrieval instructions.
@@ -172,7 +186,7 @@ class AgentOrchestrator:
         retrieval_started = monotonic()
         retrieval_failed = False
         try:
-            retrieved_knowledge = [voice_fact] if direct_quote else self.knowledge_svc.search(
+            retrieved_knowledge = [voice_fact] if direct_quote else [] if booking else self.knowledge_svc.search(
                 company_id=request.company_id, query=query, top_k=6)
         except Exception as exc:
             logger.warning("Knowledge lookup failed", company_id=request.company_id,
@@ -199,9 +213,12 @@ class AgentOrchestrator:
         )
 
         # 8. Available tool schemas
-        tool_schemas = allowed_tools(self.tools, request)
+        tool_schemas = ([] if direct_quote else allowed_tools(
+            self.tools, request, only="book_appointment" if booking else None,
+        ))
         permitted = {schema["name"] for schema in tool_schemas}
         pending = None
+        spoken_text = None
         system_prompt += (
             "\nUse one supplied tool at a time. Appointment changes require separate confirmation. "
             "Never claim an action succeeded before an actual result. Ask for missing details. "
@@ -228,13 +245,18 @@ class AgentOrchestrator:
         try:
             if retrieval_failed:
                 raise RuntimeError("Knowledge unavailable")
-            llm_response = LLMResponse(content=direct_quote) if direct_quote else self.llm.generate(
-                prompt=request.message,
-                system_instruction=system_prompt,
-                tools=tool_schemas if tool_schemas else None,
-                history=history,
-                temperature=0.2
-            )
+            if direct_quote:
+                llm_response = LLMResponse(content=direct_quote)
+            elif booking:
+                llm_response = LLMResponse(content="", tool_calls=[ToolCallRequest("book_appointment", booking)])
+            else:
+                llm_response = self.llm.generate(
+                    prompt=request.message,
+                    system_instruction=system_prompt,
+                    tools=tool_schemas if tool_schemas else None,
+                    history=history,
+                    temperature=0.2
+                )
             model_ms = round((monotonic() - generation_started) * 1000)
             reply_text = llm_response.content
             if not reply_text.strip() and not llm_response.tool_calls:
@@ -254,6 +276,8 @@ class AgentOrchestrator:
                     try:
                         pending = propose(request, call.name, call.arguments)
                         reply_text = pending["summary"] + " Please confirm or decline."
+                        if booking:
+                            spoken_text = spoken_booking_review(pending["args"])
                     except (ValueError, KeyError) as exc:
                         reply_text = str(exc) if isinstance(exc, ValueError) else "Please provide the missing appointment details."
                         executed_tools.append({"name": call.name, "result": {"success": False, "error": reply_text}})
@@ -295,6 +319,9 @@ class AgentOrchestrator:
                 tool_res = self.tools.execute("escalate_to_human", company_id=request.company_id, arguments={"reason": "Urgent safety hazard reported"})
                 executed_tools.append({"name": "escalate_to_human", "arguments": {"reason": "Urgent safety hazard reported"}, "result": tool_res})
 
+            elif booking_request:
+                reply_text = ("I couldn't prepare the appointment. Please try again with the service, "
+                              "date, time, name, and callback number.")
             elif retrieval_failed:
                 reply_text = "I could not access the company knowledge base. Please try again shortly."
             elif retrieved_knowledge and (extracted_snippet := self._extract_relevant_snippet(query, retrieved_knowledge[:1])):
@@ -324,6 +351,7 @@ class AgentOrchestrator:
 
         if is_safety_emergency:
             pending = None
+            spoken_text = None
             if not any(t["name"] == "escalate_to_human" and t["result"].get("success")
                        for t in executed_tools):
                 reply_text = "I could not reach the support queue. Please contact the company directly."
@@ -334,7 +362,7 @@ class AgentOrchestrator:
                     metadata={**request.metadata, "channel": request.channel}),
             Message(**common, role="assistant", content=reply_text,
                     metadata={"channel": request.channel, "sources": sources,
-                              "tool_calls": executed_tools}),
+                              "tool_calls": executed_tools, "voice_price_context": price_context}),
         ], pending=pending)
 
         latency_ms = round((time.time() - start_time) * 1000, 2)
@@ -346,6 +374,7 @@ class AgentOrchestrator:
             retrieval_ms=retrieval_ms,
             model_ms=model_ms,
             direct_quote=bool(direct_quote),
+            parsed_booking=bool(booking),
             tools_used=len(executed_tools)
         )
 
@@ -357,7 +386,7 @@ class AgentOrchestrator:
             should_escalate=should_escalate,
             latency_ms=latency_ms,
             metadata={"action_id": pending["id"] if pending else None, "voice_model": agent_config.voice_model,
-                      "direct_quote": bool(direct_quote)}
+                      "direct_quote": bool(direct_quote), "spoken_text": spoken_text}
         )
 
 # Global orchestrator instance

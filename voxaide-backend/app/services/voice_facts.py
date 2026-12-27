@@ -47,6 +47,11 @@ _GENERIC = set("""clinic service price prices costs cost fees fee visit charges 
 like routine professional indian rupees inr kitne kitna kitni mein me hai hoti pe aapki aapke ki ka daam
 दाम प्राइस कीमत क्लिनिक रुपये रुपया विज़िट अपने आपकी हमारे सकता जान करवाने""".split())
 _ROMAN_HINDI = re.compile(r"\b(?:aapke|aapki|aap|daant|safai|kitne|kitna|kitni|mein|hai|hain|hoti|ki|ka|kya|nahi|aur)\b", re.I)
+_EXCLUSION = re.compile(r"\b(?:does not include|doesn't include|excludes)\s+([^.!?;]+)", re.I)
+_ASK_INCLUDED = re.compile(r"does (?:that|this|the) (?:price|fee|cost) include (.+?)\??", re.I)
+_ASK_BILLING_UNIT = re.compile(
+    r"is (?:that|this|the) (?:price|fee|cost) (?:per|for (?:each|every)) (visit|session|appointment)\??", re.I
+)
 
 
 def topic_terms(text):
@@ -83,4 +88,42 @@ def match_price_fact(message, facts):
     ranked.sort(key=lambda entry: entry[0], reverse=True)
     if ranked and (len(ranked) == 1 or ranked[0][0] > ranked[1][0]):
         return ranked[0][1]
+    return None
+
+
+def exclusion_facts(chunks):
+    for source in chunks:
+        for sentence in re.split(r"(?<=[.?!।])\s+|\n+", source["content"]):
+            if len(sentence) <= 210 and (match := _EXCLUSION.search(sentence)):
+                yield {**source, "quote": sentence.strip(), "excluded_terms": set(topic_terms(match[1])),
+                       "subject_terms": set(topic_terms(sentence[:match.start()]))}
+
+
+def match_price_followup(message, previous, chunks):
+    """Resolve a narrow follow-up only against the previously cited, current price source."""
+    source_context = previous.get("metadata", {}).get("voice_price_context") if previous.get("role") == "assistant" else None
+    if not source_context:
+        return None
+    same_document = [chunk for chunk in chunks if chunk["document_id"] == source_context.get("document_id")]
+    price = next((fact for fact in price_facts(same_document)
+                  if fact["chunk_id"] == source_context.get("chunk_id")
+                  and fact["quote"] == source_context.get("quote")), None)
+    if not price:
+        return None
+    message = message.strip()
+    if match := _ASK_BILLING_UNIT.fullmatch(message):
+        billing_unit = match[1]
+        if re.search(rf"\b(?:per|for each) {billing_unit}\b", price["quote"], re.I) and not re.search(
+                r"\b(?:not|unless|except)\b", price["quote"], re.I):
+            return price, source_context
+    if match := _ASK_INCLUDED.fullmatch(message):
+        asked = set(topic_terms(match[1]))
+        if not asked or _OTHER_INTENT.search(match[1]):
+            return None
+        anchored = set(topic_terms(price["quote"]))
+        matches = [fact for fact in exclusion_facts(same_document)
+                   if fact["subject_terms"] and fact["subject_terms"] <= anchored
+                   and asked & fact["excluded_terms"] and asked <= anchored | fact["excluded_terms"]]
+        if len(matches) == 1:
+            return matches[0], source_context
     return None

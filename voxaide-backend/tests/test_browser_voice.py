@@ -19,7 +19,8 @@ from app.api import chat
 from app.providers import gemini_http, live_transcription, transcription
 from app.services.company_service import company_service
 from app.services import audio_service as audio_module
-from app.services.voice_facts import match_price_fact, price_facts
+from app.services.voice_booking import parse_booking_request, parse_booking_slot
+from app.services.voice_facts import match_price_fact, match_price_followup, price_facts
 from app.services.agent_orchestrator import AgentOrchestrator, AgentRequest
 from app.providers.base import LLMResponse
 
@@ -204,14 +205,14 @@ def test_warmed_price_audio_is_scoped_to_workspace_text_and_voice(monkeypatch, t
     audio = audio_module.AudioService(str(tmp_path))
     quote = "Cleaning costs ₹1,500."
     voice = "en-US-JennyNeural"
-    audio.warm_price_audio("tenant", quote, "en", voice)
-    assert audio.cached_price_audio("tenant", quote, "", "en", voice) is None
+    audio.warm_reply_audio("tenant", quote, "en", voice)
+    assert audio.cached_reply_audio("tenant", quote, "", "en", voice) is None
     worker.call_args.kwargs["target"]()
-    url = audio.cached_price_audio("tenant", quote, "", "en", voice)
+    url = audio.cached_reply_audio("tenant", quote, "", "en", voice)
     assert url and "/static/audio/" in url
-    assert audio.cached_price_audio("other", quote, "", "en", voice) is None
-    assert audio.cached_price_audio("tenant", "Cleaning costs ₹2,000.", "", "en", voice) is None
-    assert audio.cached_price_audio("tenant", quote, "", "en", "en-US-GuyNeural") is None
+    assert audio.cached_reply_audio("other", quote, "", "en", voice) is None
+    assert audio.cached_reply_audio("tenant", "Cleaning costs ₹2,000.", "", "en", voice) is None
+    assert audio.cached_reply_audio("tenant", quote, "", "en", "en-US-GuyNeural") is None
 
 
 def test_workspace_price_facts_require_one_unambiguous_amount():
@@ -221,6 +222,45 @@ def test_workspace_price_facts_require_one_unambiguous_amount():
     assert [fact["quote"] for fact in facts] == [
         "Routine cleaning costs ₹1,500.", "सफाई की कीमत ₹1,500 है।",
     ]
+
+
+def test_voice_followup_uses_current_cited_price_only():
+    source = {"document_id":"d1", "chunk_id":"p1", "content":
+              "Routine teeth cleaning costs ₹1,500 per visit. "
+              "The routine cleaning price does not include whitening or deep cleaning. "
+              "Dental exams do not include X-rays."}
+    (price,) = price_facts([source])
+    context = {key:price[key] for key in ("document_id","chunk_id","quote")}
+    history = {"role":"assistant", "metadata":{"voice_price_context":context}}
+    followup, saved = match_price_followup("Does that price include teeth whitening?", history, [source])
+    assert followup["quote"] == "The routine cleaning price does not include whitening or deep cleaning."
+    assert saved == context
+    assert match_price_followup("Is that price for each visit?", history, [source])[0]["quote"] == price["quote"]
+    assert match_price_followup("Does that price include X-rays?", history, [source]) is None
+    assert match_price_followup("Is that price for each visit?", history, []) is None
+    assert match_price_followup("Is that price for each visit?", history, [
+        {**source, "content":"Routine teeth cleaning costs ₹1,800 per visit."}]) is None
+
+
+def test_explicit_booking_uses_the_confirmation_policy_without_the_model():
+    from app.services.appointment_service import appointment_service
+
+    company = company_service.create_company(name="Booking test", owner_user_id="price-owner")
+    model = Mock()
+    agent = AgentOrchestrator(llm_provider=model)
+    words = ("Please book routine teeth cleaning for January 5th, 2099 at 11:00 a.m. "
+             "My name is Jordan Test. My phone number is +1-202-555-0123.")
+    assert parse_booking_slot(words)[0] == {"service":"routine teeth cleaning","date":"2099-01-05","time":"11:00"}
+    assert parse_booking_request(words)["customer_phone"] == "+12025550123"
+    assert parse_booking_request(words.replace("2099", "")) is None
+    assert parse_booking_request(words + " Or make it 12.") is None
+    result = agent.process(AgentRequest(company_id=company.id, message=words, user_id="price-owner",
+                                        channel="web_voice", role="owner"))
+    assert result.metadata["action_id"]
+    assert result.metadata["spoken_text"] == "Please confirm routine teeth cleaning for January 5, 2099, at 11 A M, clinic time."
+    assert "Jordan Test" in result.text
+    assert not appointment_service.list_appointments(company.id)
+    model.generate.assert_not_called()
 
 
 @pytest.mark.parametrize(("question", "prefix"), [
