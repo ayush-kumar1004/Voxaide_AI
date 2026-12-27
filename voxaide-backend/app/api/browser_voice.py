@@ -13,6 +13,7 @@ from simple_websocket import ConnectionClosed
 
 from app.api import chat
 from app.core.monitoring import limited
+from app.core.logging import logger
 from app.providers.transcription import SpeechUnavailable
 from app.services.company_service import company_service
 
@@ -84,22 +85,32 @@ def install_browser_voice(app, origins):
             with wave.open(data, "wb") as wav:
                 wav.setparams((1, 2, rate, 0, "NONE", "NONE"))
                 wav.writeframes(pcm)
+            stopped = monotonic()
             try:
                 message, language = chat.transcribe(data.getvalue())
             except ValueError as error:
                 send("error", error=str(error))
                 return
             except SpeechUnavailable:
+                logger.warning("Voice transcription unavailable", duration_ms=round((monotonic() - stopped) * 1000))
                 send("error", error="Transcription unavailable. Please type your question.")
                 return
+            transcribed = monotonic()
             send("transcript", text=message)
             try:
                 result = chat.answer_turn(company_id, message, language, True, thread_id, None)
             except chat.InvalidTurn as error:
                 send("error", error=str(error))
                 return
+            answered = monotonic()
             send("reply", **result)
-            send("audio", url=chat.reply_audio(company_id, result["response"], language))
+            url = chat.reply_audio(company_id, result["response"], language, interactive_voice=True)
+            logger.info("Voice turn stages",
+                        recognition_ms=round((transcribed - stopped) * 1000),
+                        answer_ms=round((answered - transcribed) * 1000),
+                        synthesis_ms=round((monotonic() - answered) * 1000),
+                        server_audio=bool(url))
+            send("audio", url=url)
         except ConnectionClosed:
             return
         finally:

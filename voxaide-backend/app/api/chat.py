@@ -1,9 +1,11 @@
 """All authenticated browser chat transports enter the orchestrator here."""
 import re
+from contextlib import nullcontext
 
 from flask import g, jsonify, request
 
-from app.providers.transcription import SpeechUnavailable, transcribe
+from app.providers.gemini_http import deadline_after
+from app.providers.transcription import SpeechUnavailable, transcribe as transcribe_audio
 from app.services.actions import decide
 from app.services.agent_orchestrator import AgentRequest, agent_orchestrator
 from app.services.audio_service import audio_service
@@ -14,6 +16,11 @@ from app.core.monitoring import limited
 
 class InvalidTurn(ValueError):
     pass
+
+
+def transcribe(audio):
+    with deadline_after(10):
+        return transcribe_audio(audio)
 
 
 def owned_thread(company_id, thread_id):
@@ -87,7 +94,8 @@ def chat_turn(company_id):
     except InvalidTurn as exc:
         return jsonify(error=str(exc)), 400
     if voice or data.get("synthesize_audio") is True:
-        result["audio_url"] = reply_audio(company_id, result["response"], language, data.get("agent_id"))
+        result["audio_url"] = reply_audio(company_id, result["response"], language, data.get("agent_id"),
+                                          interactive_voice=voice)
     return jsonify(result)
 
 
@@ -97,11 +105,13 @@ def answer_turn(company_id, message, language, voice, thread_id, agent_id):
     if agent_id is not None and not isinstance(agent_id, str):
         raise InvalidTurn("Invalid agent")
     channel = "web_voice" if voice else "web_text"
-    response = agent_orchestrator.process(AgentRequest(
-        company_id=company_id, user_id=g.user["uid"], role=g.company_role, message=message.strip(),
-        agent_id=agent_id, conversation_id=thread_id, channel=channel,
-        metadata={"channel": channel, "language": language},
-    ))
+    # Retrieval, generation and any model retry share the same voice budget.
+    with deadline_after(8) if voice else nullcontext():
+        response = agent_orchestrator.process(AgentRequest(
+            company_id=company_id, user_id=g.user["uid"], role=g.company_role, message=message.strip(),
+            agent_id=agent_id, conversation_id=thread_id, channel=channel,
+            metadata={"channel": channel, "language": language},
+        ))
 
     return dict(response=response.text, action_id=response.metadata.get("action_id"), user_message=message.strip(), channel=channel,
                    conversation_id=response.conversation_id, audio_url=None,
@@ -109,13 +119,14 @@ def answer_turn(company_id, message, language, voice, thread_id, agent_id):
                    should_escalate=response.should_escalate, latency_ms=response.latency_ms)
 
 
-def reply_audio(company_id, text, language, agent_id=None):
+def reply_audio(company_id, text, language, agent_id=None, *, interactive_voice=False):
     base = request.host_url.rstrip("/")
     if request.headers.get("X-Forwarded-Proto") == "https" or "onrender.com" in request.host:
         base = base.replace("http://", "https://")
     try:
         agent = company_service.get_agent(company_id, agent_id=agent_id)
         return audio_service.synthesize_speech_url(
-            text=text, base_url=base, lang_code=language, voice_model=agent.voice_model)
+            text=text, base_url=base, lang_code=language, voice_model=agent.voice_model,
+            interactive_voice=interactive_voice)
     except Exception:
         return None

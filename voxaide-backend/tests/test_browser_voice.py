@@ -6,12 +6,13 @@ from time import perf_counter
 from unittest.mock import Mock
 
 import pytest
+import requests
 from simple_websocket import Client, ConnectionClosed
 from werkzeug.serving import make_server
 
 from app import app
 from app.api import chat
-from app.providers import transcription
+from app.providers import gemini_http, transcription
 from app.services.company_service import company_service
 
 
@@ -64,6 +65,7 @@ def test_streamed_voice_and_retrieval(monkeypatch, language, spoken, expected):
             assert expected in reply["response"] and "18 months" not in reply["response"]
             assert json.loads(socket.receive(timeout=5))["type"] == "audio"
             assert speech.call_args.kwargs["lang_code"] == language.split("-")[0]
+            assert speech.call_args.kwargs["interactive_voice"] is True
             print(f"VOICE {language}: transcript {(transcribed-start)*1000:.1f} ms, reply {(answered-start)*1000:.1f} ms")
         finally:
             with suppress(ConnectionClosed):
@@ -72,3 +74,36 @@ def test_streamed_voice_and_retrieval(monkeypatch, language, spoken, expected):
         server.shutdown()
         server.server_close()
         worker.join(timeout=5)
+
+
+def test_voice_provider_budget_is_shared_and_expires(monkeypatch):
+    clock = Mock(side_effect=[100, 102, 108])
+    monkeypatch.setattr(gemini_http, "monotonic", clock)
+    provider = Mock(side_effect=requests.ReadTimeout())
+    monkeypatch.setattr(gemini_http.requests, "post", provider)
+
+    with gemini_http.deadline_after(8):
+        with pytest.raises(gemini_http.ProviderError, match="timeout"):
+            gemini_http.invoke("fixture", "gemini", "generateContent", {})
+        assert provider.call_args.kwargs["timeout"].total == 6
+        with pytest.raises(gemini_http.ProviderError, match="timeout"):
+            gemini_http.invoke("fixture", "gemini", "generateContent", {})
+        provider.assert_called_once()
+
+    with pytest.raises(gemini_http.ProviderError, match="timeout"):
+        gemini_http.invoke("fixture", "gemini", "generateContent", {})
+    assert provider.call_args.kwargs["timeout"] == (5, 30)
+
+
+def test_interactive_voice_uses_browser_when_server_speech_stalls(monkeypatch):
+    import edge_tts
+    import gtts
+
+    async def unavailable(*args):
+        raise TimeoutError
+
+    secondary = Mock()
+    monkeypatch.setattr(edge_tts.Communicate, "save", unavailable)
+    monkeypatch.setattr(gtts, "gTTS", secondary)
+    assert chat.audio_service.synthesize_speech_url("Hello", interactive_voice=True) is None
+    secondary.assert_not_called()

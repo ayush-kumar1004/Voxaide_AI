@@ -3,9 +3,11 @@ from app.services.actions import MUTATIONS, allowed_tools, propose
 import re
 from app.models.conversation import Message
 import time
+from time import monotonic
 from typing import Optional, Dict, Any, List
 from dataclasses import dataclass, field
 from app.providers.base import LLMProvider
+from app.providers.gemini_http import ProviderError
 from app.providers.gemini_provider import GeminiProvider
 from app.services.company_service import company_service, CompanyService
 from app.services.conversation_service import conversation_service, ConversationService
@@ -151,6 +153,7 @@ class AgentOrchestrator:
             query = " ".join([query, *topics[-2:]])
 
         # 6. Query Knowledge Base (RAG) with strict company_id isolation
+        retrieval_started = monotonic()
         retrieval_failed = False
         try:
             retrieved_knowledge = self.knowledge_svc.search(
@@ -160,6 +163,7 @@ class AgentOrchestrator:
                            error_type=type(exc).__name__)
             retrieval_failed = True
             retrieved_knowledge = []
+        retrieval_ms = round((monotonic() - retrieval_started) * 1000)
 
         sources = [
             {
@@ -187,6 +191,8 @@ class AgentOrchestrator:
             "Never claim an action succeeded before an actual result. Ask for missing details. "
             "Never invent names, dates, phone numbers or record identifiers."
         )
+        if request.channel == "web_voice":
+            system_prompt += "\nKeep spoken replies brief unless the caller requests more detail."
 
         # 9. Invoke LLM Provider
         executed_tools = []
@@ -199,6 +205,7 @@ class AgentOrchestrator:
         if is_safety_emergency:
             should_escalate = True
 
+        generation_started = monotonic()
         try:
             if retrieval_failed:
                 raise RuntimeError("Knowledge unavailable")
@@ -209,6 +216,7 @@ class AgentOrchestrator:
                 history=history,
                 temperature=0.2
             )
+            model_ms = round((monotonic() - generation_started) * 1000)
             reply_text = llm_response.content
             if not reply_text.strip() and not llm_response.tool_calls:
                 raise ValueError("Empty model response")
@@ -254,7 +262,9 @@ class AgentOrchestrator:
                 reply_text = "No calendar change was made. Please review the appointment before confirming."
 
         except Exception as e:
-            logger.error("LLM generation failed in orchestrator", error=str(e), company_id=request.company_id)
+            model_ms = round((monotonic() - generation_started) * 1000)
+            logger.error("LLM generation failed in orchestrator", company_id=request.company_id,
+                         failure=type(e).__name__, provider_status=e.status if isinstance(e, ProviderError) else None)
 
             if is_safety_emergency:
                 reply_text = (
@@ -287,7 +297,10 @@ class AgentOrchestrator:
                     reply_text = f"You have reached {company.name}. I am {agent_config.agent_name}, your AI customer support assistant. How can I assist you today?"
                     should_escalate = False
                 else:
-                    reply_text = "I don't have confirmed information about this in my current knowledge base. Let me connect you with our support team."
+                    if request.channel == "web_voice" and request.metadata.get("language") == "hi":
+                        reply_text = "मेरे पास इस बारे में पक्की जानकारी नहीं है। आप हमारी सहायता टीम से पूछ सकते हैं।"
+                    else:
+                        reply_text = "I don't have confirmed information about this in my current knowledge base. Let me connect you with our support team."
                     should_escalate = True
 
         if is_safety_emergency:
@@ -311,6 +324,8 @@ class AgentOrchestrator:
             company_id=request.company_id,
             conversation_id=conversation.id,
             latency_ms=latency_ms,
+            retrieval_ms=retrieval_ms,
+            model_ms=model_ms,
             tools_used=len(executed_tools)
         )
 

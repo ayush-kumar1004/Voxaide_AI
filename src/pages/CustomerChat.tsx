@@ -281,6 +281,7 @@ const CustomerChat = ({ companyId }: { companyId: string }) => {
       window.speechSynthesis.cancel();
       const utterance = new SpeechSynthesisUtterance(text);
       utterance.rate = voiceProfile.current.speechRate;
+      if (/[\u0900-\u097F]/.test(text)) utterance.lang = "hi-IN";
       utterance.onstart = () => setIsPlaying(true);
       utterance.onend = () => setIsPlaying(false);
       utterance.onerror = () => setIsPlaying(false);
