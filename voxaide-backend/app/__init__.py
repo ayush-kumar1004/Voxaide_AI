@@ -10,6 +10,7 @@ from dotenv import load_dotenv
 
 from app.core.security import require_auth
 from app.core.monitoring import install, limited
+from app.core.logging import logger
 
 TESTING = os.environ.get("APP_ENV") == "testing"
 if not TESTING and os.getenv("DEPLOYMENT_STAGE") != "staging":
@@ -39,10 +40,17 @@ def create_app():
     @app.get("/ready")
     def readiness():
         from app.services.appointment_service import appointment_service
+        from app.services.knowledge_service import knowledge_service
         calendar = appointment_service.calendar
-        if ready(db) and (calendar is None or calendar.ready()):
-            return jsonify(status="ready")
-        return jsonify(status="unavailable"), 503
+        if not ready(db) or (calendar is not None and not calendar.ready()):
+            return jsonify(status="unavailable"), 503
+        try:
+            # Open the embedded index in the serving worker before accepting traffic.
+            knowledge_service.vector_store.open_index()
+        except Exception as exc:
+            logger.warning("Knowledge index unavailable during readiness", failure=type(exc).__name__)
+            return jsonify(status="unavailable"), 503
+        return jsonify(status="ready")
 
     @app.route('/health', methods=['GET'])
     def health():

@@ -20,6 +20,18 @@ def test_readiness(monkeypatch):
     assert not release.ready(db)
 
 
+def test_readiness_opens_local_index_before_serving(monkeypatch):
+    from app.services.knowledge_service import knowledge_service
+
+    monkeypatch.setattr("app.ready", lambda db: True)
+    open_index = Mock(side_effect=[RuntimeError("index unavailable"), None])
+    monkeypatch.setattr(knowledge_service.vector_store, "open_index", open_index)
+    client = app.test_client()
+    assert client.get("/ready").status_code == 503
+    assert client.get("/ready").status_code == 200
+    assert open_index.call_count == 2
+
+
 def test_origin_policy(monkeypatch, tmp_path):
     monkeypatch.setenv("APP_ENV", "production")
     monkeypatch.delenv("FIRESTORE_EMULATOR_HOST", raising=False)

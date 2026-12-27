@@ -2,6 +2,7 @@ from app.core.relevance import models, score, tokens
 import os
 from typing import List, Dict, Any, Optional
 from threading import Lock
+from time import monotonic
 from app.providers.base import VectorStore, EmbeddingProvider
 from app.providers.embedding_provider import GeminiEmbeddingProvider
 from app.core.logging import logger
@@ -31,6 +32,7 @@ class ChromaVectorStore(VectorStore):
         # The embedded Rust runtime must start in the worker, after Gunicorn forks.
         with self._open_lock:
             if self._collection is None:
+                started = monotonic()
                 import chromadb
                 self.client = chromadb.PersistentClient(
                     path=self.persist_directory,
@@ -40,7 +42,12 @@ class ChromaVectorStore(VectorStore):
                     name=self.collection_name,
                     metadata={"description": "Multi-tenant company knowledge base"}
                 )
+                logger.info("Knowledge index opened", duration_ms=round((monotonic() - started) * 1000))
             return self._collection
+
+    def open_index(self):
+        """Initialize this worker's local knowledge index without a model call."""
+        return self.collection
 
     def add_documents(self, company_id: str, documents: List[Dict[str, Any]]):
         """
