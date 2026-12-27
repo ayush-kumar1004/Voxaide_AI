@@ -27,6 +27,13 @@ def install_browser_voice(app, origins):
     app.config["SOCK_SERVER_OPTIONS"] = {"max_message_size": 65536, "ping_interval": 25}
     sock = Sock(app)
 
+    def workspace_facts(company_id):
+        try:
+            return price_facts(knowledge_service.vector_store.small_workspace_chunks(company_id))
+        except Exception as error:
+            logger.warning("Could not prepare voice price facts", failure=type(error).__name__)
+            return ()
+
     @sock.route("/api/agent/companies/<company_id>/voice/stream")
     def voice(socket, company_id):
         def send(kind, **data):
@@ -70,6 +77,17 @@ def install_browser_voice(app, origins):
                 send("error", error="Unsupported microphone sample rate.")
                 return
             send("ready")
+            if thread_id is None and not app.config["TESTING"]:
+                candidates = workspace_facts(company_id)[:2]
+                if candidates:
+                    try:
+                        voice_model = company_service.get_agent(company_id).voice_model
+                        for item in candidates:
+                            quote = item["quote"]
+                            language = "hi" if re.search(r"[\u0900-\u097f]", quote) else "en"
+                            chat.audio_service.warm_price_audio(company_id, quote, language, voice_model)
+                    except Exception as error:
+                        logger.warning("Could not prepare price audio", failure=type(error).__name__)
             pcm = bytearray()
             deadline = monotonic() + 92
             while monotonic() < deadline:
@@ -90,12 +108,7 @@ def install_browser_voice(app, origins):
                 wav.writeframes(pcm)
             stopped = monotonic()
             try:
-                facts = ()
-                if thread_id is None:
-                    try:
-                        facts = price_facts(knowledge_service.vector_store.small_workspace_chunks(company_id))
-                    except Exception as error:
-                        logger.warning("Could not prepare voice price facts", failure=type(error).__name__)
+                facts = workspace_facts(company_id) if thread_id is None else ()
                 if facts:
                     message, language, fact = transcribe_with_facts(data.getvalue(), facts)
                 else:

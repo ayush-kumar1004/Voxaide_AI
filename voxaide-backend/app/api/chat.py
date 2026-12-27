@@ -110,6 +110,7 @@ def answer_turn(company_id, message, language, voice, thread_id, agent_id, *, vo
         response = agent_orchestrator.process(turn, voice_fact=voice_fact) if voice_fact else agent_orchestrator.process(turn)
 
     g.reply_voice_model = response.metadata.get("voice_model")
+    g.reply_direct_quote = response.metadata.get("direct_quote", False)
 
     return dict(response=response.text, action_id=response.metadata.get("action_id"), user_message=message.strip(), channel=channel,
                    conversation_id=response.conversation_id, audio_url=None,
@@ -126,6 +127,10 @@ def reply_audio(company_id, text, language, agent_id=None, *, interactive_voice=
         if voice_model is None:
             voice_model = company_service.get_agent(company_id, agent_id=agent_id).voice_model
         if progressive:
+            if g.get("reply_direct_quote"):
+                cached = audio_service.cached_price_audio(company_id, text, base, language, voice_model)
+                if cached:
+                    return cached
             return audio_service.queue_playback(text, base_url=base, lang_code=language, voice_model=voice_model)
         return audio_service.synthesize_speech_url(
             text=text, base_url=base, lang_code=language, voice_model=voice_model,

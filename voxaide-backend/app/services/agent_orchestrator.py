@@ -356,7 +356,8 @@ class AgentOrchestrator:
             sources=sources,
             should_escalate=should_escalate,
             latency_ms=latency_ms,
-            metadata={"action_id": pending["id"] if pending else None, "voice_model": agent_config.voice_model}
+            metadata={"action_id": pending["id"] if pending else None, "voice_model": agent_config.voice_model,
+                      "direct_quote": bool(direct_quote)}
         )
 
 # Global orchestrator instance

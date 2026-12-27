@@ -16,6 +16,7 @@ from app import app
 from app.api import chat
 from app.providers import gemini_http, transcription
 from app.services.company_service import company_service
+from app.services import audio_service as audio_module
 from app.services.voice_facts import price_facts
 from app.services.agent_orchestrator import AgentOrchestrator, AgentRequest
 from app.providers.base import LLMResponse
@@ -172,6 +173,43 @@ def test_recognition_trims_padding_and_keeps_speech():
     with wave.open(io.BytesIO(transcription.prepare_audio(original.getvalue())), "rb") as wav:
         assert wav.getnframes() == 24000
         assert wav.readframes(24000) == b"\0" * 8000 + signal + b"\0" * 8000
+
+
+def test_malformed_price_recognition_falls_back_without_reusing_fact(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "fixture")
+    monkeypatch.setattr(transcription, "prepare_audio", lambda audio: audio)
+    def answer(text):
+        return {"candidates": [{"finishReason":"STOP", "content":{"parts":[{"text":text}]}}]}
+    invoke = Mock(side_effect=[answer('{"language":"en","fact":1}'),
+                               answer('{"transcript":"What is the price?","language":"en","fact":1}')])
+    monkeypatch.setattr(transcription, "invoke", invoke)
+    assert transcription.transcribe_with_facts(b"fixture", [{"quote":"Cleaning costs ₹1,500."}]) == (
+        "What is the price?", "en", None,
+    )
+    assert "responseSchema" in invoke.call_args_list[0].args[3]["generationConfig"]
+    assert "responseSchema" not in invoke.call_args_list[1].args[3]["generationConfig"]
+
+
+def test_warmed_price_audio_is_scoped_to_workspace_text_and_voice(monkeypatch, tmp_path):
+    import edge_tts
+
+    async def synthesizer(self):
+        yield {"type": "audio", "data": b"price audio"}
+
+    monkeypatch.setattr(edge_tts.Communicate, "stream", synthesizer)
+    worker = Mock()
+    monkeypatch.setattr(audio_module, "Thread", worker)
+    audio = audio_module.AudioService(str(tmp_path))
+    quote = "Cleaning costs ₹1,500."
+    voice = "en-US-JennyNeural"
+    audio.warm_price_audio("tenant", quote, "en", voice)
+    assert audio.cached_price_audio("tenant", quote, "", "en", voice) is None
+    worker.call_args.kwargs["target"]()
+    url = audio.cached_price_audio("tenant", quote, "", "en", voice)
+    assert url and "/static/audio/" in url
+    assert audio.cached_price_audio("other", quote, "", "en", voice) is None
+    assert audio.cached_price_audio("tenant", "Cleaning costs ₹2,000.", "", "en", voice) is None
+    assert audio.cached_price_audio("tenant", quote, "", "en", "en-US-GuyNeural") is None
 
 
 def test_workspace_price_facts_require_one_unambiguous_amount():
