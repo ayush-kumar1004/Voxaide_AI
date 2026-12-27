@@ -107,7 +107,7 @@ def install_browser_voice(app, origins):
                 return
             answered = monotonic()
             send("reply", **result)
-            url = chat.reply_audio(company_id, result["response"], language, interactive_voice=True)
+            url = chat.reply_audio(company_id, result["response"], language, progressive=True)
             logger.info("Voice turn stages",
                         recognition_ms=round((transcribed - stopped) * 1000),
                         answer_ms=round((answered - transcribed) * 1000),

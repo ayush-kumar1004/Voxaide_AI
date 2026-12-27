@@ -152,6 +152,8 @@ class AudioService:
         provider: Optional[str] = None,
         elevenlabs_api_key: Optional[str] = None,
         elevenlabs_voice_id: Optional[str] = None,
+        *,
+        interactive_voice: bool = False,
     ) -> Optional[str]:
         """
         Synthesizes text into an MP3 file using ElevenLabs (voice cloning) or Edge-TTS (zero-cost).
@@ -198,13 +200,16 @@ class AudioService:
 
             async def run_edge_tts():
                 communicate = edge_tts.Communicate(text, edge_voice)
-                await asyncio.wait_for(communicate.save(filepath), timeout=15)
+                await asyncio.wait_for(communicate.save(filepath), timeout=5 if interactive_voice else 15)
 
             asyncio.run(run_edge_tts())
             if os.path.exists(filepath) and os.path.getsize(filepath) > 0:
                 return filepath
         except Exception as edge_err:
             logger.warning("Edge-TTS synthesis unavailable", failure=type(edge_err).__name__)
+
+        if interactive_voice:
+            return None
 
         # 3. Secondary fallback to gTTS
         try:
@@ -226,6 +231,8 @@ class AudioService:
         provider: Optional[str] = None,
         elevenlabs_api_key: Optional[str] = None,
         elevenlabs_voice_id: Optional[str] = None,
+        *,
+        interactive_voice: bool = False,
     ) -> Optional[str]:
         """Synthesizes speech and returns a public URL for TwiML or web audio playback."""
         filepath = self.synthesize_to_file(
@@ -235,6 +242,7 @@ class AudioService:
             provider=provider,
             elevenlabs_api_key=elevenlabs_api_key,
             elevenlabs_voice_id=elevenlabs_voice_id,
+            interactive_voice=interactive_voice,
         )
         if not filepath:
             return None

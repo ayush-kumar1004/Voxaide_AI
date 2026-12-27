@@ -114,16 +114,17 @@ def answer_turn(company_id, message, language, voice, thread_id, agent_id):
                    should_escalate=response.should_escalate, latency_ms=response.latency_ms)
 
 
-def reply_audio(company_id, text, language, agent_id=None, *, interactive_voice=False):
+def reply_audio(company_id, text, language, agent_id=None, *, interactive_voice=False, progressive=False):
     base = request.host_url.rstrip("/")
     if request.headers.get("X-Forwarded-Proto") == "https" or "onrender.com" in request.host:
         base = base.replace("http://", "https://")
     try:
         agent = company_service.get_agent(company_id, agent_id=agent_id)
-        if interactive_voice:
+        if progressive:
             return audio_service.queue_playback(text, base_url=base, lang_code=language, voice_model=agent.voice_model)
         return audio_service.synthesize_speech_url(
             text=text, base_url=base, lang_code=language, voice_model=agent.voice_model,
+            interactive_voice=interactive_voice,
         )
     except Exception:
         return None
