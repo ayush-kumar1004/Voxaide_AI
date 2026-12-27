@@ -14,6 +14,7 @@ export type VoiceSession = {
 };
 
 type VoiceCallbacks = {
+  partial?: (text: string) => void;
   transcript: (text: string) => void;
   reply: (result: VoiceReply) => void;
   done: (url: string | null, error?: string) => void;
@@ -84,7 +85,8 @@ export async function openVoiceStream(base: string, mic: MediaStream, thread: st
           // The worklet has no output samples. Connecting keeps it scheduled.
           node.connect(context.destination);
           resolve();
-        } else if (message.type === "transcript") callbacks.transcript(message.text);
+        } else if (message.type === "partial_transcript") callbacks.partial?.(message.text);
+        else if (message.type === "transcript") callbacks.transcript(message.text);
         else if (message.type === "reply") callbacks.reply(message);
         else if (message.type === "audio") finish(message.url);
         else if (message.type === "error") finish(null, message.error);

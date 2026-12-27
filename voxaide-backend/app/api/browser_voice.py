@@ -15,10 +15,11 @@ from app.api import chat
 from app.core.monitoring import limited
 from app.core.logging import logger
 from app.providers.gemini_http import ProviderError
+from app.providers.live_transcription import open_live_transcription
 from app.providers.transcription import SpeechUnavailable, transcribe_with_facts
 from app.services.company_service import company_service
 from app.services.knowledge_service import knowledge_service
-from app.services.voice_facts import price_facts
+from app.services.voice_facts import price_facts, match_price_fact
 
 
 def install_browser_voice(app, origins):
@@ -47,6 +48,7 @@ def install_browser_voice(app, origins):
         if not slots.acquire(blocking=False):
             send("error", error="Voice is busy. Please try again shortly.")
             return
+        live = None
         try:
             raw = socket.receive(timeout=5)
             try:
@@ -77,6 +79,7 @@ def install_browser_voice(app, origins):
                 send("error", error="Unsupported microphone sample rate.")
                 return
             send("ready")
+            live = open_live_transcription(rate)
             if thread_id is None and not app.config["TESTING"]:
                 candidates = workspace_facts(company_id)[:2]
                 if candidates:
@@ -89,6 +92,7 @@ def install_browser_voice(app, origins):
                     except Exception as error:
                         logger.warning("Could not prepare price audio", failure=type(error).__name__)
             pcm = bytearray()
+            last_preview = ""
             deadline = monotonic() + 92
             while monotonic() < deadline:
                 frame = socket.receive(timeout=min(8, max(0, deadline - monotonic())))
@@ -99,6 +103,11 @@ def install_browser_voice(app, origins):
                     send("error", error="Recording interrupted or too long.")
                     return
                 pcm.extend(frame)
+                if live:
+                    live.offer(frame)
+                    if live.preview and live.preview != last_preview:
+                        last_preview = live.preview
+                        send("partial_transcript", text=last_preview)
             else:
                 send("error", error="Recording timed out.")
                 return
@@ -109,7 +118,13 @@ def install_browser_voice(app, origins):
             stopped = monotonic()
             try:
                 facts = workspace_facts(company_id) if thread_id is None else ()
-                if facts:
+                final = live.finish() if live else None
+                if live:
+                    live.close()
+                if final:
+                    message, language = final
+                    fact = match_price_fact(message, language, facts)
+                elif facts:
                     message, language, fact = transcribe_with_facts(data.getvalue(), facts)
                 else:
                     message, language = chat.transcribe(data.getvalue())
@@ -136,10 +151,13 @@ def install_browser_voice(app, origins):
             logger.info("Voice turn stages",
                         recognition_ms=round((transcribed - stopped) * 1000),
                         answer_ms=round((answered - transcribed) * 1000),
+                        live_recognition=bool(final),
                         audio_queue_ms=round((monotonic() - answered) * 1000),
                         server_audio=bool(url))
             send("audio", url=url)
         except ConnectionClosed:
             return
         finally:
+            if live:
+                live.close()
             slots.release()

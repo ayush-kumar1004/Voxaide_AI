@@ -8,7 +8,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ["APP_ENV"] = "testing"
-for key in ("BOOKING_STORAGE", "BOOKING_PG_DSN", "FIRESTORE_EMULATOR_HOST", "METRICS_TOKEN"):
+for key in ("BOOKING_STORAGE", "BOOKING_PG_DSN", "FIRESTORE_EMULATOR_HOST", "METRICS_TOKEN", "LIVE_TRANSCRIPTION_MODEL"):
     os.environ.pop(key, None)
 for key in list(os.environ):
     if key.startswith(("GOOGLE_", "GEMINI_", "FIREBASE_", "RAZORPAY_", "TWILIO_", "ELEVENLABS_", "PUBLIC_WIDGET_", "WIDGET_", "AUDIO_LINK_", "POSTGRES_")):

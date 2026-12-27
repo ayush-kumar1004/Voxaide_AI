@@ -2,6 +2,8 @@
 import json
 import io
 import wave
+import asyncio
+from types import SimpleNamespace
 from contextlib import suppress
 from threading import Thread
 from time import perf_counter
@@ -14,10 +16,10 @@ from werkzeug.serving import make_server
 
 from app import app
 from app.api import chat
-from app.providers import gemini_http, transcription
+from app.providers import gemini_http, live_transcription, transcription
 from app.services.company_service import company_service
 from app.services import audio_service as audio_module
-from app.services.voice_facts import price_facts
+from app.services.voice_facts import match_price_fact, price_facts
 from app.services.agent_orchestrator import AgentOrchestrator, AgentRequest
 from app.providers.base import LLMResponse
 
@@ -219,6 +221,49 @@ def test_workspace_price_facts_require_one_unambiguous_amount():
     assert [fact["quote"] for fact in facts] == [
         "Routine cleaning costs ₹1,500.", "सफाई की कीमत ₹1,500 है।",
     ]
+
+
+@pytest.mark.parametrize(("question", "language", "matched"), [
+    ("What is the price to clean my teeth?", "en", True),
+    ("अपने दांत साफ करवाने की प्राइस क्या है?", "hi", True),
+    ("Aapke clinic pe daant ki safai kitne mein hoti hai?", "hi", True),
+    ("How much does whitening cost?", "en", False),
+    ("Can I book a teeth cleaning and how much does it cost?", "en", False),
+])
+def test_live_quote_requires_matching_service(question, language, matched):
+    facts = price_facts([{"content": (
+        "Routine teeth cleaning costs ₹1,500 per visit. "
+        "दांतों की सफाई की कीमत ₹1,500 है। "
+        "Daant ki safai costs ₹1,500 per visit."
+    )}])
+    fact = match_price_fact(question, language, facts)
+    assert bool(fact) == matched
+
+
+def test_live_transcript_uses_final_provider_text_only():
+    async def scenario():
+        session = live_transcription.LiveTranscription.__new__(live_transcription.LiveTranscription)
+        from threading import Event
+        session.finished = Event()
+        session.result = None
+        ended = asyncio.Event()
+
+        def frame(content):
+            return SimpleNamespace(type=live_transcription.aiohttp.WSMsgType.TEXT,
+                                   data=json.dumps({"serverContent": content}))
+
+        async def provider():
+            yield frame({"interimInputTranscription": {"text": "What is the cost?"}})
+            assert session.preview == "What is the cost?"
+            assert session.result is None
+            ended.set()
+            yield frame({"inputTranscription": {"text": "What is the price?", "languageCode": "en-IN"}})
+
+        await session.read_transcript(provider(), ended)
+        assert session.result == ("What is the price?", "en")
+        assert session.finished.is_set()
+
+    asyncio.run(scenario())
 
 
 @pytest.mark.parametrize(("message", "customize", "fast"), [

@@ -37,6 +37,7 @@ const openingMessage = (content: string): Message => ({
 
 const CustomerChat = ({ companyId }: { companyId: string }) => {
   const [isRecording, setIsRecording] = useState(false);
+  const [liveTranscript, setLiveTranscript] = useState("");
   const [isPlaying, setIsPlaying] = useState(false);
   const [messages, setMessages] = useState<Message[]>([openingMessage(defaultGreeting)]);
   const voiceProfile = useRef({ greeting: defaultGreeting, speechRate: 1 });
@@ -182,6 +183,7 @@ const CustomerChat = ({ companyId }: { companyId: string }) => {
 
   const startRecording = async () => {
     stopPlayback();
+    setLiveTranscript("");
     setIsLoading(true);
     let stream: MediaStream | undefined;
     try {
@@ -195,6 +197,7 @@ const CustomerChat = ({ companyId }: { companyId: string }) => {
       let answer: string | undefined;
       try {
         const session = await openVoiceStream(base, mic, thread.current, {
+          partial: text => { if (alive.current) setLiveTranscript(text); },
           transcript: text => {
             if (alive.current) setMessages(previous => previous.map(m => m.id === id ? { ...m, content: text } : m));
           },
@@ -499,6 +502,11 @@ const CustomerChat = ({ companyId }: { companyId: string }) => {
                   )}
                 </div>
               </div>
+              {isRecording && liveTranscript && (
+                <p className="mt-3 break-words text-sm text-muted-foreground" data-testid="live-transcript">
+                  {liveTranscript}
+                </p>
+              )}
             </div>
           </div>
 

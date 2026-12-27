@@ -1,5 +1,8 @@
 """Bounded, read-only evidence for simple browser-voice price questions."""
 import re
+import unicodedata
+
+from app.core.relevance import tokens
 
 
 _AMOUNT = re.compile(
@@ -38,3 +41,36 @@ def price_facts(chunks):
 def is_simple_price_question(message):
     return (len(message) <= 220 and message.count("?") <= 1
             and bool(_PRICE_QUERY.search(message)) and not _OTHER_INTENT.search(message))
+
+
+_GENERIC = set("""clinic service price prices costs cost fees fee visit charges charge
+like routine professional indian rupees inr kitne kitna kitni mein me hai hoti pe aapki aapke ki ka daam
+दाम प्राइस कीमत क्लिनिक रुपये रुपया विज़िट अपने आपकी हमारे सकता जान करवाने""".split())
+
+
+def topic_terms(text):
+    for word in set(tokens(text)) - _GENERIC:
+        stem = "".join(ch for ch in unicodedata.normalize("NFKD", word) if not unicodedata.combining(ch)
+                       and ch.isalpha())
+        minimum = 2 if re.search(r"[\u0900-\u097f]", stem) else 4
+        if len(stem) >= minimum:
+            yield stem
+
+
+def match_price_fact(message, language, facts):
+    """Trust only clear overlaps with the service named in an exact source quote."""
+    if not facts or not is_simple_price_question(message):
+        return None
+    query = tuple(topic_terms(message))
+    ranked = []
+    for fact in facts:
+        quote = fact["quote"]
+        terms = tuple(topic_terms(quote))
+        matched = {q for q in query if any(t.startswith(q) or q.startswith(t) for t in terms)}
+        if len(matched) >= 2:
+            right_script = bool(re.search(r"[\u0900-\u097f]", quote)) == (language == "hi")
+            ranked.append(((len(matched), right_script), fact))
+    ranked.sort(key=lambda entry: entry[0], reverse=True)
+    if ranked and (len(ranked) == 1 or ranked[0][0] > ranked[1][0]):
+        return ranked[0][1]
+    return None
