@@ -107,3 +107,14 @@ def test_interactive_voice_uses_browser_when_server_speech_stalls(monkeypatch):
     monkeypatch.setattr(gtts, "gTTS", secondary)
     assert chat.audio_service.synthesize_speech_url("Hello", interactive_voice=True) is None
     secondary.assert_not_called()
+
+
+def test_empty_workspace_does_not_embed_question(monkeypatch, tmp_path):
+    from app.providers.chroma_vector_store import ChromaVectorStore
+
+    store = ChromaVectorStore(persist_directory=str(tmp_path / "voice-chroma"))
+    store.add_documents("other_workspace", [{"id": "other-chunk", "text": "Private pricing."}])
+    embed = Mock(side_effect=AssertionError("An empty workspace must not use Gemini for retrieval"))
+    monkeypatch.setattr(store.embedding_provider, "embed_text", embed)
+    assert store.similarity_search("empty_workspace", "What is the price?") == []
+    embed.assert_not_called()

@@ -96,6 +96,11 @@ class ChromaVectorStore(VectorStore):
         if not company_id:
             raise ValueError("company_id is required for similarity search.")
 
+        # A brand-new or empty workspace has nothing to rank. KnowledgeService
+        # can still restore this tenant's saved chunks and retry after a restart.
+        if not self.collection.get(where={"company_id": company_id}, limit=1, include=[])["ids"]:
+            return []
+
         query_embedding = self.embedding_provider.embed_text(query)
 
         # Retrieve a broader candidate pool for hybrid re-ranking
