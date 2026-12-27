@@ -30,17 +30,16 @@ interface StoredMessage {
 const sourceNames = (sources: StoredMessage["sources"]) =>
   [...new Set((sources || []).map(source => source.document_name).filter(Boolean))];
 
+const defaultGreeting = "Hello! I'm Voxaide, your AI support assistant. How can I help you today? You can speak to me or type your message.";
+const openingMessage = (content: string): Message => ({
+  id: "opening-greeting", type: "bot", content, timestamp: new Date(),
+});
+
 const CustomerChat = ({ companyId }: { companyId: string }) => {
   const [isRecording, setIsRecording] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
-  const [messages, setMessages] = useState<Message[]>([
-    {
-      id: '1',
-      type: 'bot',
-      content: 'Hello! I\'m Voxaide, your AI support assistant. How can I help you today? You can speak to me or type your message.',
-      timestamp: new Date()
-    }
-  ]);
+  const [messages, setMessages] = useState<Message[]>([openingMessage(defaultGreeting)]);
+  const voiceProfile = useRef({ greeting: defaultGreeting, speechRate: 1 });
   const base = apiBaseUrl + "/api/agent/companies/" + companyId;
   const key = "voxaide:chat:" + auth.currentUser?.uid + ":" + companyId;
   const thread = useRef(sessionStorage.getItem(key));
@@ -70,6 +69,18 @@ const CustomerChat = ({ companyId }: { companyId: string }) => {
   useEffect(() => {
     alive.current = true;
     const controller = new AbortController();
+    apiFetch(base + "/profile", { signal: controller.signal })
+      .then(async response => {
+        if (!response.ok) return;
+        const profile = await response.json();
+        if (controller.signal.aborted) return;
+        const greeting = typeof profile.greeting === "string" && profile.greeting.trim() ? profile.greeting : defaultGreeting;
+        const speechRate = typeof profile.speech_rate === "number" && profile.speech_rate >= 0.75 && profile.speech_rate <= 1.5
+          ? profile.speech_rate : 1;
+        voiceProfile.current = { greeting, speechRate };
+        setMessages(previous => previous.map(message => message.id === "opening-greeting" ? { ...message, content: greeting } : message));
+      })
+      .catch(() => {});
     const id = thread.current;
     if (id) {
       apiFetch(base + "/conversations/" + encodeURIComponent(id), { signal: controller.signal })
@@ -269,7 +280,7 @@ const CustomerChat = ({ companyId }: { companyId: string }) => {
     try {
       window.speechSynthesis.cancel();
       const utterance = new SpeechSynthesisUtterance(text);
-      utterance.rate = 1.05;
+      utterance.rate = voiceProfile.current.speechRate;
       utterance.onstart = () => setIsPlaying(true);
       utterance.onend = () => setIsPlaying(false);
       utterance.onerror = () => setIsPlaying(false);
@@ -286,6 +297,7 @@ const CustomerChat = ({ companyId }: { companyId: string }) => {
       return;
     }
     const player = new Audio(audioUrl);
+    player.playbackRate = voiceProfile.current.speechRate;
     audio.current = player;
     const fallback = () => {
       if (audio.current !== player || !alive.current) return;
@@ -313,12 +325,7 @@ const CustomerChat = ({ companyId }: { companyId: string }) => {
       setRestoreFailed(false);
       setActionId(undefined);
       setTextInput("");
-      setMessages([{
-        id: Date.now().toString(),
-        type: 'bot',
-        content: 'Session reset! How can I help you today?',
-        timestamp: new Date()
-      }]);
+      setMessages([openingMessage(voiceProfile.current.greeting)]);
       toast({
         title: "Session Reset",
         description: "Started a new conversation."

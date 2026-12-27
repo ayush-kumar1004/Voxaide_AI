@@ -207,6 +207,10 @@ class CompanyService:
 
     def list_agents(self, company_id: str) -> List[AgentConfig]:
         """Lists all agents configured for a specific company tenant."""
+        db = get_firestore_client()
+        if db is not None:
+            additional = db.collection("companies").document(company_id).collection("agents").stream()
+            return [self.get_agent_config(company_id), *(AgentConfig(**doc.to_dict()) for doc in additional)]
         agents_dict = self._agents_mem.get(company_id, {})
         if agents_dict:
             return [AgentConfig(**data) for data in agents_dict.values()]
@@ -221,6 +225,13 @@ class CompanyService:
 
     def get_agent(self, company_id: str, agent_id: Optional[str] = None) -> AgentConfig:
         """Retrieves a specific agent by ID, or the company's primary agent."""
+        db = get_firestore_client()
+        if db is not None:
+            if agent_id and re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", agent_id):
+                doc = db.collection("companies").document(company_id).collection("agents").document(agent_id).get()
+                if doc.exists:
+                    return AgentConfig(**doc.to_dict())
+            return self.get_agent_config(company_id)
         agents_dict = self._agents_mem.get(company_id, {})
         if agent_id and agent_id in agents_dict:
             return AgentConfig(**agents_dict[agent_id])
@@ -233,26 +244,42 @@ class CompanyService:
 
     def create_agent(self, company_id: str, **agent_data) -> AgentConfig:
         """Creates and registers a new agent for the company."""
-        if company_id not in self._agents_mem:
-            self._agents_mem[company_id] = {}
-
         agent_id = agent_data.get("agent_id") or f"agent_{uuid.uuid4().hex[:8]}"
         agent_data["agent_id"] = agent_id
         agent_data["company_id"] = company_id
 
         agent = AgentConfig(**agent_data)
-        self._agents_mem[company_id][agent_id] = agent.model_dump()
+        db = get_firestore_client()
+        if db is not None:
+            db.collection("companies").document(company_id).collection("agents").document(agent_id).create(agent.model_dump())
+            return agent
+        self._agents_mem.setdefault(company_id, {})[agent_id] = agent.model_dump()
         self._configs_mem[company_id] = agent.model_dump() # Sync primary
         logger.info("Created new custom agent", company_id=company_id, agent_id=agent_id, name=agent.agent_name)
         return agent
 
     def update_agent(self, company_id: str, agent_id: str, **updates) -> Optional[AgentConfig]:
         """Updates an existing agent's configuration."""
-        if company_id not in self._agents_mem or agent_id not in self._agents_mem[company_id]:
+        db = get_firestore_client()
+        if db is not None:
+            if self.get_agent_config(company_id).agent_id == agent_id:
+                return self.update_agent_config(company_id, **updates)
+            ref = db.collection("companies").document(company_id).collection("agents").document(agent_id)
+            doc = ref.get()
+            if not doc.exists:
+                return None
+            updated = AgentConfig(**(doc.to_dict() | updates))
+            updated.updated_at = AgentConfig.model_fields["updated_at"].default_factory()
+            ref.update({key: getattr(updated, key) for key in [*updates, "updated_at"]})
+            return updated
+
+        agents = self._agents_mem.get(company_id, {})
+        if agent_id not in agents:
+            if not agents and self.get_agent_config(company_id).agent_id == agent_id:
+                return self.update_agent_config(company_id, **updates)
             return None
 
-        current_data = self._agents_mem[company_id][agent_id]
-        current_data.update(updates)
+        current_data = agents[agent_id] | updates
         current_data["updated_at"] = AgentConfig.model_fields["updated_at"].default_factory()
 
         agent = AgentConfig(**current_data)
@@ -261,6 +288,15 @@ class CompanyService:
 
     def delete_agent(self, company_id: str, agent_id: str) -> bool:
         """Deletes an agent."""
+        db = get_firestore_client()
+        if db is not None:
+            if self.get_agent_config(company_id).agent_id == agent_id:
+                return False
+            ref = db.collection("companies").document(company_id).collection("agents").document(agent_id)
+            if not ref.get().exists:
+                return False
+            ref.delete()
+            return True
         if company_id in self._agents_mem and agent_id in self._agents_mem[company_id]:
             del self._agents_mem[company_id][agent_id]
             logger.info("Deleted agent", company_id=company_id, agent_id=agent_id)
@@ -290,13 +326,13 @@ class CompanyService:
         config_data = config.model_dump()
         config_data.update(updates)
         updated_config = AgentConfig(**config_data)
+        updated_config.updated_at = AgentConfig.model_fields["updated_at"].default_factory()
 
         db = get_firestore_client()
-        if db:
-            try:
-                db.collection("agent_configs").document(company_id).set(updated_config.model_dump())
-            except Exception as e:
-                logger.error("Error updating agent config in Firestore", error=str(e), company_id=company_id)
+        if db is not None:
+            ref = db.collection("agent_configs").document(company_id)
+            patch = {key: getattr(updated_config, key) for key in [*updates, "updated_at"]}
+            ref.set({"company_id": company_id, **patch}, merge=True)
 
         self._configs_mem[company_id] = updated_config.model_dump()
         return updated_config

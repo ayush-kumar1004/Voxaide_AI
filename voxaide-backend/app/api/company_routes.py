@@ -1,4 +1,6 @@
 from flask import Blueprint, request, jsonify, g
+from google.api_core.exceptions import GoogleAPICallError
+from pydantic import ValidationError
 from app.core.security import require_auth, require_company_access
 from app.services.company_service import company_service
 from app.services.audio_service import audio_service
@@ -56,8 +58,17 @@ def get_agent_config(company_id: str):
 @require_company_access("company_id")
 def update_agent_config(company_id: str):
     """Update company agent configuration."""
-    updates = request.get_json() or {}
-    config = company_service.update_agent_config(company_id, **updates)
+    from app.api.agent_routes import agent_settings_payload
+    if g.company_role not in ("owner", "admin"):
+        return jsonify(error="Only workspace owners and admins can manage agents"), 403
+    try:
+        config = company_service.update_agent_config(company_id, **agent_settings_payload())
+    except ValidationError:
+        return jsonify(error="Invalid agent settings"), 400
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+    except GoogleAPICallError:
+        return jsonify(error="Agent storage unavailable"), 503
     return jsonify({
         "message": "Agent configuration updated.",
         "agent_config": config.model_dump()

@@ -246,11 +246,25 @@
   var micBtn = document.getElementById('voxaide-mic');
   var closeBtn = document.getElementById('voxaide-close');
   var messagesEl = document.getElementById('voxaide-messages');
+  var greetingEl = messagesEl.querySelector('.vox-bot');
+  var speechRate = 1;
+  var publicAgentUrl = apiUrl + '/api/agent/public/' + encodeURIComponent(companyId);
 
   bubbleBtn.onclick = function () {
     isChatOpen = !isChatOpen;
     windowDiv.style.display = isChatOpen ? 'flex' : 'none';
-    if (isChatOpen) inputEl.focus();
+    if (isChatOpen) {
+      inputEl.focus();
+      fetch(publicAgentUrl + '/profile?agent_id=' + encodeURIComponent(agentId))
+        .then(function (res) { if (!res.ok) throw new Error(); return res.json(); })
+        .then(function (profile) {
+          if (typeof profile.greeting === 'string' && profile.greeting.trim()) greetingEl.textContent = profile.greeting;
+          if (typeof profile.speech_rate === 'number' && profile.speech_rate >= 0.75 && profile.speech_rate <= 1.5) {
+            speechRate = profile.speech_rate;
+          }
+        })
+        .catch(function () {});
+    }
   };
 
   closeBtn.onclick = function () {
@@ -270,7 +284,7 @@
     if ('speechSynthesis' in window) {
       window.speechSynthesis.cancel();
       var utterance = new SpeechSynthesisUtterance(text);
-      utterance.rate = 1.05;
+      utterance.rate = speechRate;
       window.speechSynthesis.speak(utterance);
     }
   }
@@ -281,7 +295,7 @@
     inputEl.value = '';
 
     // Send to VoxAide Agent API
-    var endpoint = apiUrl + '/api/agent/public/' + encodeURIComponent(companyId) + '/chat';
+    var endpoint = publicAgentUrl + '/chat';
     fetch(endpoint, {
       method: 'POST',
       headers: {

@@ -305,17 +305,24 @@ const Dashboard = ({ companyId }: { companyId: string }) => {
   };
 
   // Multi-Agent State
-  const [agents, setAgents] = useState<{agent_id:string; agent_name:string; role?:string; greeting?:string; status?:string; voice_model?:string; allowed_tables?:string[]}[]>([]);
+  const [agents, setAgents] = useState<{agent_id:string; agent_name:string; role?:string; greeting?:string; status?:string; voice_model?:string; allowed_tables?:string[];
+    system_instructions?:string; personality?:string; language?:string; speech_rate?:number}[]>([]);
   const [selectedAgentId, setSelectedAgentId] = useState<string>("agent_support_01");
   const [isCreatingAgent, setIsCreatingAgent] = useState(false);
-  const [newAgent, setNewAgent] = useState({
+  const [editingAgentId, setEditingAgentId] = useState<string | null>(null);
+  const agentForm = useRef<HTMLDivElement>(null);
+  const blankAgent = {
     agent_name: "",
     role: "Inbound Sales",
     voice_model: "en-US-JennyNeural",
     greeting: "Hello! How can I help you today?",
+    personality: "professional and friendly",
+    language: "English",
+    speech_rate: 1,
     system_instructions: "You are an AI assistant. Answer inquiries politely and accurately using company knowledge.",
     allowed_tables: ["orders", "products"]
-  });
+  };
+  const [newAgent, setNewAgent] = useState(blankAgent);
 
   // Embed Widget State
   const [widgetTheme, setWidgetTheme] = useState("#2563EB");
@@ -337,37 +344,56 @@ const Dashboard = ({ companyId }: { companyId: string }) => {
     }
   }, [companyId]);
 
-  const handleCreateAgent = async () => {
+  const editAgent = (agent: typeof agents[number]) => {
+    setEditingAgentId(agent.agent_id);
+    setNewAgent({
+      agent_name: agent.agent_name,
+      role: agent.role ?? blankAgent.role,
+      greeting: agent.greeting ?? blankAgent.greeting,
+      personality: agent.personality ?? blankAgent.personality,
+      language: agent.language ?? blankAgent.language,
+      speech_rate: agent.speech_rate ?? 1,
+      voice_model: agent.voice_model ?? blankAgent.voice_model,
+      system_instructions: agent.system_instructions ?? "",
+      allowed_tables: agent.allowed_tables ?? blankAgent.allowed_tables,
+    });
+    setVoiceProvider(agent.voice_model && !agent.voice_model.endsWith("Neural") ? "elevenlabs" : "edge-tts");
+    setElevenLabsApiKey("");
+    agentForm.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
+  const resetAgentForm = () => {
+    setEditingAgentId(null);
+    setNewAgent(blankAgent);
+    setVoiceProvider("edge-tts");
+    setElevenLabsApiKey("");
+  };
+
+  const handleSaveAgent = async () => {
     if (!newAgent.agent_name.trim()) {
       toast({ title: "Name Required", description: "Please enter an agent name.", variant: "destructive" });
       return;
     }
     setIsCreatingAgent(true);
     try {
-      const res = await apiFetch(`${apiBaseUrl}/api/agent/companies/${companyId}/agents`, {
-        method: "POST",
+      const agentPath = editingAgentId ? "/" + encodeURIComponent(editingAgentId) : "";
+      const res = await apiFetch(`${apiBaseUrl}/api/agent/companies/${companyId}/agents${agentPath}`, {
+        method: editingAgentId ? "PUT" : "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(newAgent)
       });
       const data = await res.json();
       if (res.ok && data.success) {
-        toast({ title: "Agent Created!", description: `${data.agent.agent_name} is active.` });
-        setNewAgent({
-          agent_name: "",
-          role: "Technical Support",
-          voice_model: "en-US-JennyNeural",
-          greeting: "Hello! How can I help you today?",
-          system_instructions: "You are an AI assistant. Answer inquiries politely and accurately.",
-          allowed_tables: ["orders"]
-        });
+        toast({ title: editingAgentId ? "Agent settings saved" : "Agent created" });
+        resetAgentForm();
         loadAgents(companyId);
         loadQuota(companyId);
       } else {
-        toast({ title: "Error", description: data.error || "Could not create agent.", variant: "destructive" });
+        toast({ title: "Error", description: data.error || "Could not save agent.", variant: "destructive" });
         if (res.status === 403) loadQuota(companyId);
       }
     } catch (err) {
-      toast({ title: "Error", description: "Failed to create agent.", variant: "destructive" });
+      toast({ title: "Error", description: "Failed to save agent.", variant: "destructive" });
     } finally {
       setIsCreatingAgent(false);
     }
@@ -440,6 +466,7 @@ const Dashboard = ({ companyId }: { companyId: string }) => {
       if (res.ok && data.preview_url) {
         setPlayingPreviewUrl(data.preview_url);
         const audio = new Audio(data.preview_url);
+        audio.playbackRate = newAgent.speech_rate;
         audio.onended = () => setPlayingPreviewUrl(null);
         audio.onerror = () => {
           setPlayingPreviewUrl(null);
@@ -831,13 +858,16 @@ const Dashboard = ({ companyId }: { companyId: string }) => {
                         </div>
                       </div>
 
-                      <div className="pt-3 border-t border-border flex justify-end">
+                      <div className="pt-3 border-t border-border flex justify-end gap-2">
+                        <Button variant="outline" size="sm" onClick={() => editAgent(ag)} disabled={isCreatingAgent}>
+                          Customize
+                        </Button>
                         <Button
                           variant="ghost"
                           size="sm"
                           className="text-destructive hover:bg-destructive/10 text-xs h-8"
                           onClick={() => handleDeleteAgent(ag.agent_id)}
-                          disabled={agents.length <= 1}
+                          disabled={agents.length <= 1 || ag === agents[0] || isCreatingAgent}
                         >
                           <Trash2 className="h-3.5 w-3.5 mr-1" /> Remove
                         </Button>
@@ -847,15 +877,16 @@ const Dashboard = ({ companyId }: { companyId: string }) => {
                 </div>
 
                 {/* Create Agent Form */}
-                <div className="p-6 rounded-xl bg-muted/30 border border-border">
+                <div ref={agentForm} className="p-6 rounded-xl bg-muted/30 border border-border scroll-mt-24">
                   <h3 className="text-base font-bold text-foreground mb-4 flex items-center">
-                    <Bot className="h-4 w-4 mr-2 text-primary" /> Create New AI Agent
+                    <Bot className="h-4 w-4 mr-2 text-primary" /> {editingAgentId ? "Customize agent" : "Create New AI Agent"}
                   </h3>
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
                     <div>
                       <label className="text-xs font-semibold text-foreground mb-1 block">Agent Name</label>
                       <Input
                         placeholder="e.g. Maya - Inbound Sales"
+                        maxLength={120}
                         value={newAgent.agent_name}
                         onChange={(e) => setNewAgent({ ...newAgent, agent_name: e.target.value })}
                       />
@@ -864,6 +895,7 @@ const Dashboard = ({ companyId }: { companyId: string }) => {
                       <label className="text-xs font-semibold text-foreground mb-1 block">Role / Purpose</label>
                       <Input
                         placeholder="e.g. Lead Qualification & Pricing"
+                        maxLength={120}
                         value={newAgent.role}
                         onChange={(e) => setNewAgent({ ...newAgent, role: e.target.value })}
                       />
@@ -898,6 +930,7 @@ const Dashboard = ({ companyId }: { companyId: string }) => {
                       {voiceProvider === "edge-tts" ? (
                         <div className="flex flex-col sm:flex-row gap-y-2 gap-2">
                           <select
+                            aria-label="Voice model"
                             className="min-w-0 w-full sm:flex-1 h-9 rounded-md border border-input bg-background px-3 py-1 text-xs text-foreground shadow-sm focus:outline-none focus:ring-1 focus:ring-primary"
                             value={newAgent.voice_model}
                             onChange={(e) => setNewAgent({ ...newAgent, voice_model: e.target.value })}
@@ -955,17 +988,39 @@ const Dashboard = ({ companyId }: { companyId: string }) => {
                       )}
                     </div>
                     <div>
-                      <label className="text-xs font-semibold text-foreground mb-1 block">Opening Greeting Message</label>
+                      <label htmlFor="agent-greeting" className="text-xs font-semibold text-foreground mb-1 block">Opening greeting</label>
                       <Input
+                        id="agent-greeting"
+                        maxLength={500}
                         placeholder="Hello! Welcome to our sales desk. How can I help you today?"
                         value={newAgent.greeting}
                         onChange={(e) => setNewAgent({ ...newAgent, greeting: e.target.value })}
                       />
                     </div>
+                    <div>
+                      <label htmlFor="agent-tone" className="text-xs font-semibold text-foreground mb-1 block">Tone</label>
+                      <Input id="agent-tone" maxLength={120} placeholder="Warm, direct, and reassuring"
+                        value={newAgent.personality} onChange={(e) => setNewAgent({ ...newAgent, personality: e.target.value })} />
+                    </div>
+                    <div>
+                      <label htmlFor="agent-language" className="text-xs font-semibold text-foreground mb-1 block">Preferred reply language</label>
+                      <Input id="agent-language" maxLength={80} placeholder="English, Hindi, or Hinglish"
+                        value={newAgent.language} onChange={(e) => setNewAgent({ ...newAgent, language: e.target.value })} />
+                    </div>
+                    <div className="md:col-span-2">
+                      <label htmlFor="agent-speech-rate" className="text-xs font-semibold text-foreground mb-1 block">
+                        Speaking speed <output htmlFor="agent-speech-rate">{newAgent.speech_rate.toFixed(2)}×</output>
+                      </label>
+                      <input id="agent-speech-rate" type="range" min={0.75} max={1.5} step={0.05}
+                        className="w-full max-w-sm accent-primary"
+                        value={newAgent.speech_rate} onChange={(e) => setNewAgent({ ...newAgent, speech_rate: Number(e.target.value) })} />
+                    </div>
                   </div>
                   <div className="mb-4">
-                    <label className="text-xs font-semibold text-foreground mb-1 block">Custom System Instructions & Tone</label>
+                    <label htmlFor="agent-instructions" className="text-xs font-semibold text-foreground mb-1 block">Behavior instructions</label>
                     <textarea
+                      id="agent-instructions"
+                      maxLength={3000}
                       rows={3}
                       className="w-full bg-background border border-border rounded-lg p-2.5 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
                       placeholder="You are an energetic sales representative. Recommend growth plans and guide visitors to schedule appointments..."
@@ -974,14 +1029,15 @@ const Dashboard = ({ companyId }: { companyId: string }) => {
                     />
                   </div>
                   <Button
-                    onClick={handleCreateAgent}
-                    disabled={isCreatingAgent || agentLimitReached || !newAgent.agent_name.trim()}
+                    onClick={handleSaveAgent}
+                    disabled={isCreatingAgent || (!editingAgentId && agentLimitReached) || !newAgent.agent_name.trim()}
                     className="bg-primary text-white hover:bg-primary-hover shadow-soft"
                   >
                     {isCreatingAgent ? <RefreshCw className="mr-2 h-4 w-4 animate-spin" /> : <Check className="mr-2 h-4 w-4" />}
-                    Deploy Agent to Workspace
+                    {editingAgentId ? "Save agent settings" : "Deploy Agent to Workspace"}
                   </Button>
-                  {agentLimitReached && (
+                  {editingAgentId && <Button variant="ghost" onClick={resetAgentForm} disabled={isCreatingAgent}>Cancel</Button>}
+                  {!editingAgentId && agentLimitReached && (
                     <p className="mt-2 text-sm text-muted-foreground">
                       Your {quotaData.plan_name} plan allows {quotaData.quotas.max_agents} {quotaData.quotas.max_agents === 1 ? "agent" : "agents"}.
                       {" "}You’ve reached that limit.

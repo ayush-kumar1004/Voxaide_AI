@@ -9,6 +9,7 @@ class AgentConfig(BaseModel):
     agent_name: str = "Support Assistant"
     role: str = "General Support"
     voice_model: str = "en-US-JennyNeural"
+    speech_rate: float = Field(default=1.0, ge=0.75, le=1.5, strict=True)
     allowed_tables: List[str] = Field(default_factory=lambda: ["orders", "products"])
     status: str = "active"  # active, draft, paused
     system_instructions: str = (
