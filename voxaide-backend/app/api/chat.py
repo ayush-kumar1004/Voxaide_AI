@@ -94,7 +94,7 @@ def chat_turn(company_id):
     return jsonify(result)
 
 
-def answer_turn(company_id, message, language, voice, thread_id, agent_id):
+def answer_turn(company_id, message, language, voice, thread_id, agent_id, *, voice_fact=None):
     if not isinstance(message, str) or not 1 <= len(message.strip()) <= 4000:
         raise InvalidTurn("Send a message of 1–4000 characters")
     if agent_id is not None and not isinstance(agent_id, str):
@@ -102,11 +102,14 @@ def answer_turn(company_id, message, language, voice, thread_id, agent_id):
     channel = "web_voice" if voice else "web_text"
     # Retrieval, generation and any model retry share the same voice budget.
     with deadline_after(8) if voice else nullcontext():
-        response = agent_orchestrator.process(AgentRequest(
+        turn = AgentRequest(
             company_id=company_id, user_id=g.user["uid"], role=g.company_role, message=message.strip(),
             agent_id=agent_id, conversation_id=thread_id, channel=channel,
             metadata={"channel": channel, "language": language},
-        ))
+        )
+        response = agent_orchestrator.process(turn, voice_fact=voice_fact) if voice_fact else agent_orchestrator.process(turn)
+
+    g.reply_voice_model = response.metadata.get("voice_model")
 
     return dict(response=response.text, action_id=response.metadata.get("action_id"), user_message=message.strip(), channel=channel,
                    conversation_id=response.conversation_id, audio_url=None,
@@ -119,11 +122,13 @@ def reply_audio(company_id, text, language, agent_id=None, *, interactive_voice=
     if request.headers.get("X-Forwarded-Proto") == "https" or "onrender.com" in request.host:
         base = base.replace("http://", "https://")
     try:
-        agent = company_service.get_agent(company_id, agent_id=agent_id)
+        voice_model = g.get("reply_voice_model")
+        if voice_model is None:
+            voice_model = company_service.get_agent(company_id, agent_id=agent_id).voice_model
         if progressive:
-            return audio_service.queue_playback(text, base_url=base, lang_code=language, voice_model=agent.voice_model)
+            return audio_service.queue_playback(text, base_url=base, lang_code=language, voice_model=voice_model)
         return audio_service.synthesize_speech_url(
-            text=text, base_url=base, lang_code=language, voice_model=agent.voice_model,
+            text=text, base_url=base, lang_code=language, voice_model=voice_model,
             interactive_voice=interactive_voice,
         )
     except Exception:

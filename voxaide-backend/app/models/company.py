@@ -2,6 +2,15 @@ from pydantic import BaseModel, Field
 from typing import Optional, Dict, Any, List
 from datetime import datetime, timezone
 
+
+def workspace_agent_instructions(company_name):
+    return (
+        f"You are the official AI customer support assistant for {company_name}. "
+        "Help callers with service information, business hours, and inquiries. "
+        "Always be courteous, professional, and accurate."
+    )
+
+
 class AgentConfig(BaseModel):
     """Configuration for a company's customer-support AI agent."""
     company_id: str

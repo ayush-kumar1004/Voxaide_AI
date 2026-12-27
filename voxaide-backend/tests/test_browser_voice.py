@@ -1,5 +1,7 @@
 """Loopback tests for the real WebSocket and retrieval, with fixture speech and responses."""
 import json
+import io
+import wave
 from contextlib import suppress
 from threading import Thread
 from time import perf_counter
@@ -14,6 +16,9 @@ from app import app
 from app.api import chat
 from app.providers import gemini_http, transcription
 from app.services.company_service import company_service
+from app.services.voice_facts import price_facts
+from app.services.agent_orchestrator import AgentOrchestrator, AgentRequest
+from app.providers.base import LLMResponse
 
 
 @pytest.mark.parametrize(("language", "spoken", "expected"), [
@@ -156,3 +161,49 @@ def test_empty_workspace_does_not_embed_question(monkeypatch, tmp_path):
     monkeypatch.setattr(store.embedding_provider, "embed_text", embed)
     assert store.similarity_search("empty_workspace", "What is the price?") == []
     embed.assert_not_called()
+
+
+def test_recognition_trims_padding_and_keeps_speech():
+    original = io.BytesIO()
+    signal = b"\x00\x04" * 16000
+    with wave.open(original, "wb") as wav:
+        wav.setparams((1, 2, 16000, 0, "NONE", "NONE"))
+        wav.writeframes(b"\0" * 64000 + signal + b"\0" * 64000)
+    with wave.open(io.BytesIO(transcription.prepare_audio(original.getvalue())), "rb") as wav:
+        assert wav.getnframes() == 24000
+        assert wav.readframes(24000) == b"\0" * 8000 + signal + b"\0" * 8000
+
+
+def test_workspace_price_facts_require_one_unambiguous_amount():
+    facts = price_facts([{"content": "Cleaning costs ₹1,500. Whitening costs ₹4,000."}])
+    assert facts == ()
+    facts = price_facts([{"content": "Routine cleaning costs ₹1,500. सफाई की कीमत ₹1,500 है।"}])
+    assert [fact["quote"] for fact in facts] == [
+        "Routine cleaning costs ₹1,500.", "सफाई की कीमत ₹1,500 है।",
+    ]
+
+
+@pytest.mark.parametrize(("message", "customize", "fast"), [
+    ("How much does cleaning cost?", False, True),
+    ("दांत साफ करवाने की प्राइस क्या है?", False, True),
+    ("Price and can you book an appointment?", False, False),
+    ("Does the price include a discount?", False, False),
+    ("How much does cleaning cost?", True, False),
+])
+def test_only_simple_price_queries_use_recognized_fact(message, customize, fast):
+    company = company_service.create_company(name="Voice price lab", owner_user_id="price-owner")
+    if customize:
+        company_service.update_agent_config(company.id, personality="playful")
+    knowledge = Mock()
+    knowledge.search.return_value = []
+    model = Mock()
+    model.generate.return_value = LLMResponse(content="Standard answer.")
+    agent = AgentOrchestrator(llm_provider=model, knowledge_svc=knowledge)
+    fact = {"quote":"Routine cleaning costs ₹1,500.", "document_name":"pricing.txt", "document_id":"d1"}
+    result = agent.process(AgentRequest(company_id=company.id, message=message,
+                         user_id="price-owner", channel="web_voice"), voice_fact=fact)
+    assert result.text == (fact["quote"] if fast else "Standard answer.")
+    assert model.generate.call_count == knowledge.search.call_count == (0 if fast else 1)
+    if fast:
+        assert result.sources[0]["document_name"] == "pricing.txt"
+        assert "₹1,500" in agent.conversation_svc.get_recent_messages(result.conversation_id, company.id)[-1]["content"]

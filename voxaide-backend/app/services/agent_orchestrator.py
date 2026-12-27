@@ -1,12 +1,14 @@
 from app.core.relevance import models, tokens
 from app.services.actions import MUTATIONS, allowed_tools, propose
+from app.services.voice_facts import is_simple_price_question
 import re
 from app.models.conversation import Message
 import time
 from time import monotonic
 from typing import Optional, Dict, Any, List
 from dataclasses import dataclass, field
-from app.providers.base import LLMProvider
+from app.models.company import AgentConfig, workspace_agent_instructions
+from app.providers.base import LLMProvider, LLMResponse
 from app.providers.gemini_http import ProviderError
 from app.providers.gemini_provider import GeminiProvider
 from app.services.company_service import company_service, CompanyService
@@ -107,7 +109,7 @@ class AgentOrchestrator:
 
         return ""
 
-    def process(self, request: AgentRequest) -> AgentResponse:
+    def process(self, request: AgentRequest, *, voice_fact=None) -> AgentResponse:
         start_time = time.time()
         logger.info(
             "Agent request received",
@@ -128,6 +130,20 @@ class AgentOrchestrator:
 
         # 2. Load dynamic company agent configuration (dispatches to specific agent if specified)
         agent_config = self.company_svc.get_agent(request.company_id, agent_id=request.agent_id)
+        direct_quote = (
+            voice_fact["quote"]
+            if voice_fact and request.channel == "web_voice" and request.conversation_id is None
+            and agent_config.status == "active"
+            and agent_config.personality == AgentConfig.model_fields["personality"].default
+            and agent_config.language == AgentConfig.model_fields["language"].default
+            and agent_config.system_instructions in (
+                AgentConfig.model_fields["system_instructions"].default,
+                workspace_agent_instructions(company.name),
+            )
+            and is_simple_price_question(request.message)
+            and models(tokens(request.message)).issubset(tokens(voice_fact["quote"]))
+            else None
+        )
 
         # 3. Resolve or initialize conversation session
         conversation = self.conversation_svc.get_or_create_conversation(
@@ -142,7 +158,7 @@ class AgentOrchestrator:
             conversation_id=conversation.id,
             company_id=request.company_id,
             limit=max(1, min(50, agent_config.max_context_turns)) * 2
-        )
+        ) if request.conversation_id else []
 
         # Carry forward recent user topics for elliptical follow-ups. Never use
         # previous assistant answers as reference facts or retrieval instructions.
@@ -156,7 +172,7 @@ class AgentOrchestrator:
         retrieval_started = monotonic()
         retrieval_failed = False
         try:
-            retrieved_knowledge = self.knowledge_svc.search(
+            retrieved_knowledge = [voice_fact] if direct_quote else self.knowledge_svc.search(
                 company_id=request.company_id, query=query, top_k=6)
         except Exception as exc:
             logger.warning("Knowledge lookup failed", company_id=request.company_id,
@@ -212,7 +228,7 @@ class AgentOrchestrator:
         try:
             if retrieval_failed:
                 raise RuntimeError("Knowledge unavailable")
-            llm_response = self.llm.generate(
+            llm_response = LLMResponse(content=direct_quote) if direct_quote else self.llm.generate(
                 prompt=request.message,
                 system_instruction=system_prompt,
                 tools=tool_schemas if tool_schemas else None,
@@ -329,6 +345,7 @@ class AgentOrchestrator:
             latency_ms=latency_ms,
             retrieval_ms=retrieval_ms,
             model_ms=model_ms,
+            direct_quote=bool(direct_quote),
             tools_used=len(executed_tools)
         )
 
@@ -339,7 +356,7 @@ class AgentOrchestrator:
             sources=sources,
             should_escalate=should_escalate,
             latency_ms=latency_ms,
-            metadata={"action_id": pending["id"] if pending else None}
+            metadata={"action_id": pending["id"] if pending else None, "voice_model": agent_config.voice_model}
         )
 
 # Global orchestrator instance

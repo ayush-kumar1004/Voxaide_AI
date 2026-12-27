@@ -15,8 +15,10 @@ from app.api import chat
 from app.core.monitoring import limited
 from app.core.logging import logger
 from app.providers.gemini_http import ProviderError
-from app.providers.transcription import SpeechUnavailable
+from app.providers.transcription import SpeechUnavailable, transcribe_with_facts
 from app.services.company_service import company_service
+from app.services.knowledge_service import knowledge_service
+from app.services.voice_facts import price_facts
 
 
 def install_browser_voice(app, origins):
@@ -88,7 +90,17 @@ def install_browser_voice(app, origins):
                 wav.writeframes(pcm)
             stopped = monotonic()
             try:
-                message, language = chat.transcribe(data.getvalue())
+                facts = ()
+                if thread_id is None:
+                    try:
+                        facts = price_facts(knowledge_service.vector_store.small_workspace_chunks(company_id))
+                    except Exception as error:
+                        logger.warning("Could not prepare voice price facts", failure=type(error).__name__)
+                if facts:
+                    message, language, fact = transcribe_with_facts(data.getvalue(), facts)
+                else:
+                    message, language = chat.transcribe(data.getvalue())
+                    fact = None
             except ValueError as error:
                 send("error", error=str(error))
                 return
@@ -101,7 +113,7 @@ def install_browser_voice(app, origins):
             transcribed = monotonic()
             send("transcript", text=message)
             try:
-                result = chat.answer_turn(company_id, message, language, True, thread_id, None)
+                result = chat.answer_turn(company_id, message, language, True, thread_id, None, voice_fact=fact)
             except chat.InvalidTurn as error:
                 send("error", error=str(error))
                 return

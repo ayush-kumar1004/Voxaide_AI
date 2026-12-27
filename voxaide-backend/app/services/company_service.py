@@ -2,7 +2,7 @@ import os
 import re
 import uuid
 from typing import Optional, List, Dict, Any
-from app.models.company import Company, CompanyMember, AgentConfig
+from app.models.company import Company, CompanyMember, AgentConfig, workspace_agent_instructions
 from app.core.database import get_firestore_client
 from app.core.logging import logger
 
@@ -118,11 +118,7 @@ class CompanyService:
         agent_config = AgentConfig(
             company_id=company_id,
             agent_name=f"{name} Assistant",
-            system_instructions=(
-                f"You are the official AI customer support assistant for {name}. "
-                "Help callers with service information, business hours, and inquiries. "
-                "Always be courteous, professional, and accurate."
-            ),
+            system_instructions=workspace_agent_instructions(name),
             greeting=f"Thank you for contacting {name}. How can I assist you today?"
         )
 
