@@ -223,21 +223,21 @@ def test_workspace_price_facts_require_one_unambiguous_amount():
     ]
 
 
-@pytest.mark.parametrize(("question", "language", "matched"), [
-    ("What is the price to clean my teeth?", "en", True),
-    ("अपने दांत साफ करवाने की प्राइस क्या है?", "hi", True),
-    ("Aapke clinic pe daant ki safai kitne mein hoti hai?", "hi", True),
-    ("How much does whitening cost?", "en", False),
-    ("Can I book a teeth cleaning and how much does it cost?", "en", False),
+@pytest.mark.parametrize(("question", "prefix"), [
+    ("What is the price to clean my teeth?", "Routine"),
+    ("अपने दांत साफ करवाने की प्राइस क्या है?", "दांतों"),
+    ("Aapke clinic pe daant ki safai kitne mein hoti hai?", "Daant"),
+    ("How much does whitening cost?", None),
+    ("Can I book a teeth cleaning and how much does it cost?", None),
 ])
-def test_live_quote_requires_matching_service(question, language, matched):
+def test_live_quote_requires_matching_service_and_prefers_writing_style(question, prefix):
     facts = price_facts([{"content": (
         "Routine teeth cleaning costs ₹1,500 per visit. "
         "दांतों की सफाई की कीमत ₹1,500 है। "
-        "Daant ki safai costs ₹1,500 per visit."
+        "Daant ki safai (teeth cleaning) costs ₹1,500 per visit."
     )}])
-    fact = match_price_fact(question, language, facts)
-    assert bool(fact) == matched
+    fact = match_price_fact(question, facts)
+    assert (fact["quote"].split()[0] if fact else None) == prefix
 
 
 def test_live_transcript_uses_final_provider_text_only():

@@ -46,6 +46,7 @@ def is_simple_price_question(message):
 _GENERIC = set("""clinic service price prices costs cost fees fee visit charges charge
 like routine professional indian rupees inr kitne kitna kitni mein me hai hoti pe aapki aapke ki ka daam
 दाम प्राइस कीमत क्लिनिक रुपये रुपया विज़िट अपने आपकी हमारे सकता जान करवाने""".split())
+_ROMAN_HINDI = re.compile(r"\b(?:aapke|aapki|aap|daant|safai|kitne|kitna|kitni|mein|hai|hain|hoti|ki|ka|kya|nahi|aur)\b", re.I)
 
 
 def topic_terms(text):
@@ -57,19 +58,28 @@ def topic_terms(text):
             yield stem
 
 
-def match_price_fact(message, language, facts):
+def writing_style(text):
+    if re.search(r"[\u0900-\u097f]", text):
+        return "devanagari"
+    if len(set(_ROMAN_HINDI.findall(text.casefold()))) >= 2:
+        return "roman_hindi"
+    return "latin"
+
+
+def match_price_fact(message, facts):
     """Trust only clear overlaps with the service named in an exact source quote."""
     if not facts or not is_simple_price_question(message):
         return None
     query = tuple(topic_terms(message))
+    style = writing_style(message)
     ranked = []
     for fact in facts:
         quote = fact["quote"]
         terms = tuple(topic_terms(quote))
         matched = {q for q in query if any(t.startswith(q) or q.startswith(t) for t in terms)}
         if len(matched) >= 2:
-            right_script = bool(re.search(r"[\u0900-\u097f]", quote)) == (language == "hi")
-            ranked.append(((len(matched), right_script), fact))
+            same_style = writing_style(quote) == style
+            ranked.append(((len(matched), same_style), fact))
     ranked.sort(key=lambda entry: entry[0], reverse=True)
     if ranked and (len(ranked) == 1 or ranked[0][0] > ranked[1][0]):
         return ranked[0][1]

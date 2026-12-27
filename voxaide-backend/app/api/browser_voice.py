@@ -123,7 +123,7 @@ def install_browser_voice(app, origins):
                     live.close()
                 if final:
                     message, language = final
-                    fact = match_price_fact(message, language, facts)
+                    fact = match_price_fact(message, facts)
                 elif facts:
                     message, language, fact = transcribe_with_facts(data.getvalue(), facts)
                 else:
