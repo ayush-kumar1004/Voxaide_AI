@@ -38,15 +38,15 @@ const Pricing = () => {
       name: "Growth",
       inrPrice: 7999,
       usdPrice: 99,
-      description: "Ideal for growing businesses needing real-time database queries & telephony.",
+      description: "For growing businesses that need browser voice and real-time database queries.",
       features: [
         "5 Multi-Department AI Agents",
         "2,500 Included Voice Minutes/mo",
         "Direct PostgreSQL & Supabase Connector",
-        "Twilio Inbound/Outbound Phone Number",
+        "Browser Voice Conversations",
         "Full Hybrid Vector RAG with Unlimited Docs",
-        "Smart Human Warm-Transfer",
-        "Live Call Transcripts & Analytics",
+        "Human escalation",
+        "Conversation history & analytics",
         "Priority Support & 99.9% SLA"
       ],
       popular: true,
@@ -136,7 +136,7 @@ const Pricing = () => {
               Predictable Plans for <span className="gradient-text">Autonomous Voice Support</span>
             </h1>
             <p className="text-lg sm:text-xl text-muted-foreground max-w-2xl mx-auto mb-8">
-              No hidden telephony markups. High-fidelity neural voice included for zero extra cost.
+              Compare plans for browser voice, chat and company knowledge.
             </p>
 
             {/* Currency Selector Switch */}
@@ -273,7 +273,7 @@ const Pricing = () => {
                 Can I connect my existing business phone number?
               </h3>
               <p className="text-sm text-muted-foreground leading-relaxed">
-                Yes! Growth and Enterprise plans include Twilio SIP forwarding. You can either provision a new local/toll-free phone number directly from your dashboard or forward calls from your existing PBX system.
+                Voxaide currently supports voice in the browser. Phone number provisioning and forwarding are unavailable.
               </p>
             </div>
           </div>

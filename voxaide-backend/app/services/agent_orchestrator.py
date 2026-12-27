@@ -54,7 +54,7 @@ class AgentResponse:
 class AgentOrchestrator:
     """
     Central, channel-agnostic Agent Orchestrator.
-    Decoupled from all audio codecs, Twilio, and telephony protocols.
+    Decoupled from audio codecs and transport protocols.
     Processes structured conversational requests and returns structured responses.
     """
 

@@ -15,6 +15,15 @@ from app.core.database import get_firestore_client
 from app.core.logging import logger
 from app.services.booking_postgres import configured_calendar
 
+
+def next_appointment_version(previous: str) -> str:
+    """Advance the optimistic write version even when the wall clock repeats."""
+    old = datetime.fromisoformat(previous)
+    if old.tzinfo is None:
+        old = old.replace(tzinfo=timezone.utc)
+    return max(datetime.now(timezone.utc), old + timedelta(microseconds=1)).isoformat()
+
+
 class AppointmentService:
     """
     Manages tenant-isolated appointment booking, business hours validation,
@@ -480,7 +489,7 @@ class AppointmentService:
         appt.start_time = new_start.isoformat()
         appt.end_time = new_end.isoformat()
         previous = appt.updated_at
-        appt.updated_at = datetime.now(timezone.utc).isoformat()
+        appt.updated_at = next_appointment_version(previous)
         self._save(appt, previous)
 
         logger.info(
@@ -517,7 +526,7 @@ class AppointmentService:
         if reason:
             appt.notes = f"{appt.notes or ''} [Cancelled: {reason}]".strip()
         previous = appt.updated_at
-        appt.updated_at = datetime.now(timezone.utc).isoformat()
+        appt.updated_at = next_appointment_version(previous)
         self._save(appt, previous)
 
         logger.info(

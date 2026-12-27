@@ -1,5 +1,6 @@
 import { auth } from "@/firebase";
 import { toWave } from "@/services/recording";
+import { openVoiceStream, type VoiceSession } from "@/services/voiceStream";
 import { apiFetch, apiBaseUrl } from "@/services/api";
 import { useState, useRef, useEffect } from "react";
 import { Button } from "@/components/ui/button";
@@ -52,6 +53,7 @@ const CustomerChat = ({ companyId }: { companyId: string }) => {
   const [textInput, setTextInput] = useState("");
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
+  const streaming = useRef<{ session: VoiceSession; mic: MediaStream; finish: () => void } | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const { toast } = useToast();
 
@@ -94,6 +96,9 @@ const CustomerChat = ({ companyId }: { companyId: string }) => {
       alive.current = false;
       controller.abort();
       window.clearTimeout(timer.current);
+      streaming.current?.session.cancel();
+      streaming.current?.mic.getTracks().forEach(track => track.stop());
+      streaming.current = null;
       const recorder = mediaRecorderRef.current;
       if (recorder) {
         recorder.onstop = null;
@@ -171,6 +176,61 @@ const CustomerChat = ({ companyId }: { companyId: string }) => {
         stream.getTracks().forEach(t => t.stop());
         return;
       }
+      const mic = stream;
+      const id = crypto.randomUUID();
+      let answer: string | undefined;
+      try {
+        const session = await openVoiceStream(base, mic, thread.current, {
+          transcript: text => {
+            if (alive.current) setMessages(previous => previous.map(m => m.id === id ? { ...m, content: text } : m));
+          },
+          reply: result => {
+            if (!alive.current) return;
+            answer = result.response;
+            setActionId(result.action_id);
+            thread.current = result.conversation_id;
+            sessionStorage.setItem(key, result.conversation_id);
+            setMessages(previous => [...previous,
+              { id: id + "-reply", type: "bot", content: result.response, timestamp: new Date(),
+                sources: sourceNames(result.sources) },
+            ]);
+          },
+          done: (url, error) => {
+            window.clearTimeout(timer.current);
+            mic.getTracks().forEach(track => track.stop());
+            streaming.current = null;
+            if (!alive.current) return;
+            setIsRecording(false);
+            setIsLoading(false);
+            if (answer) {
+              if (url) setMessages(previous => previous.map(m => m.id === id + "-reply" ? { ...m, audioUrl: url } : m));
+              void playAudio(url ?? undefined, answer);
+            } else if (error) {
+              setMessages(previous => previous.filter(m => m.id !== id));
+              toast({ title: "Voice unavailable", description: error, variant: "destructive" });
+            }
+          },
+        });
+        if (!alive.current) {
+          session.cancel();
+          mic.getTracks().forEach(track => track.stop());
+          return;
+        }
+        const finish = () => {
+          window.clearTimeout(timer.current);
+          setIsRecording(false);
+          setIsLoading(true);
+          setMessages(previous => [...previous, { id, type: "user", content: "Transcribing…", timestamp: new Date(), voice: true }]);
+          session.finish();
+          mic.getTracks().forEach(track => track.stop());
+        };
+        streaming.current = { session, mic, finish };
+        timer.current = window.setTimeout(finish, 85000);
+        setIsRecording(true);
+        return;
+      } catch {
+        // The streaming handshake failed before a turn was sent. Use the original upload.
+      }
       const recorder = new MediaRecorder(stream);
       mediaRecorderRef.current = recorder;
       audioChunksRef.current = [];
@@ -197,6 +257,10 @@ const CustomerChat = ({ companyId }: { companyId: string }) => {
   };
 
   const stopRecording = () => {
+    if (streaming.current) {
+      streaming.current.finish();
+      return;
+    }
     if (mediaRecorderRef.current?.state === "recording") mediaRecorderRef.current.stop();
   };
 

@@ -172,7 +172,7 @@ const About = () => {
                 { name: "Agentic AI Orchestrator", description: "Multi-tenant reasoning & tool calls" },
                 { name: "PostgreSQL & CRM Connectors", description: "Real-time safe database lookups" },
                 { name: "Zero-Cost Neural Audio", description: "Edge-TTS & Web Speech synthesis" },
-                { name: "Twilio Media Streams", description: "Sub-300ms phone call handling" }
+                { name: "Browser voice", description: "Speak and listen in the browser" }
               ].map((tech, index) => (
                 <Card key={index} className="p-6 text-center shadow-soft border border-border">
                   <h3 className="font-semibold mb-2">{tech.name}</h3>

@@ -7,11 +7,9 @@ aiohttp==3.14.5
     #   aiohttp-retry
     #   edge-tts
     #   kubernetes
-    #   twilio
 aiohttp-retry==2.9.1
     # via
     #   kubernetes
-    #   twilio
 aiosignal==1.4.0
     # via aiohttp
 annotated-doc==0.0.7
@@ -27,10 +25,6 @@ attrs==26.1.0
     #   aiohttp
     #   jsonschema
     #   referencing
-audioop-lts==0.3.1 ; python_full_version >= '3.13'
-    # via -r voxaide-backend/requirements.txt
-av==17.1.0
-    # via -r voxaide-backend/requirements.txt
 bcrypt==4.3.0
     # via
     #   -r voxaide-backend/requirements.txt
@@ -302,7 +296,6 @@ pygments==2.21.0
 pyjwt==2.15.1
     # via
     #   firebase-admin
-    #   twilio
 pyparsing==3.3.4
     # via httplib2
 pypdf==7.4.2
@@ -339,7 +332,6 @@ requests==2.34.2
     #   gtts
     #   kubernetes
     #   requests-oauthlib
-    #   twilio
 requests-oauthlib==2.0.0
     # via kubernetes
 rich==15.0.0
@@ -364,8 +356,6 @@ tqdm==4.70.2
     # via
     #   chromadb
     #   huggingface-hub
-twilio==9.14.1
-    # via -r voxaide-backend/requirements.txt
 typer==0.29.5
     # via
     #   chromadb

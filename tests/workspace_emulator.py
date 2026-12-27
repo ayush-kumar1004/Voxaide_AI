@@ -78,40 +78,6 @@ def exercise():
     other = workspace(bob)
     assert cid != other and workspace(alice) == cid
     exercise_calendar(cid, other)
-    from app.services.telephony_service import TelephonyService
-    from app.providers.base import ToolCallRequest, LLMResponse
-    from twilio.request_validator import RequestValidator
-    number = "+1555" + str(int(suffix[:6], 16)).zfill(8)
-    TelephonyService().register_phone_number(cid, number)
-    assert TelephonyService().get_company_for_phone_number(number) == cid
-    origin = "https://voice.example.com"
-    def callback(path, body):
-        with patch.dict(os.environ, TWILIO_AUTH_TOKEN="fixture", TWILIO_PUBLIC_URL=origin, TWILIO_ACCOUNT_SID=""):
-            path = "/api/telephony/voice/" + path
-            signature = RequestValidator("fixture").compute_signature(origin + path, body)
-            res = client.post(path, data=body, headers={"X-Twilio-Signature":signature})
-            assert res.status_code == 200, res.data
-            return res
-    data = dict(CallSid="CA"+suffix, From="+15551230000", To=number)
-    callback("inbound", data)
-    booking = LLMResponse(content="", tool_calls=[ToolCallRequest(
-        name="book_appointment", arguments=dict(customer_name="Guest", date="2099-01-05", time="15:30")
-    )])
-    with patch.object(chat.agent_orchestrator.llm, "generate", return_value=booking):
-        response = callback("gather?company_id=" + cid, dict(data, SpeechResult="Book a visit"))
-    from xml.etree import ElementTree as ET
-    from urllib.parse import urlsplit
-    action = urlsplit(ET.fromstring(response.data).find("Gather").get("action"))
-    for _ in range(2):
-        callback("gather?" + action.query, dict(data, Digits="1"))
-    callback("status", dict(data, CallStatus="completed", CallDuration="48"))
-    from app.services.appointment_service import AppointmentService
-    assert len(AppointmentService().list_appointments(cid, status="scheduled")) == 1
-    log, = TelephonyService().list_call_logs(cid)
-    assert log["duration_seconds"] == 48 and log["status"] == "completed"
-    assert len(log["turns"]) == 6
-    assert not TelephonyService().list_call_logs(other)
-    print("Persistent phone routing, DTMF confirmation, replay protection and call logs passed")
     path = "/api/companies/" + cid
     assert client.get(path, headers=alice).status_code == 200
     assert client.get(path, headers=bob).status_code == 403
@@ -182,7 +148,6 @@ def exercise():
 with patch("app.core.database.get_firestore_client", return_value=db), \
      patch("app.services.company_service.get_firestore_client", return_value=db), \
      patch("app.services.appointment_service.get_firestore_client", return_value=db), \
-     patch("app.services.telephony_service.get_firestore_client", return_value=db), \
      patch("app.services.knowledge_service.get_firestore_client", return_value=db), \
      patch("app.services.conversation_service.get_firestore_client", return_value=db), \
      patch.object(billing_routes, "get_firestore_client", return_value=db), \

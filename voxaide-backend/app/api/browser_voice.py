@@ -1,0 +1,106 @@
+"""Authenticated, bounded microphone upload and progressive voice responses."""
+import io
+import json
+import re
+import wave
+from threading import BoundedSemaphore
+from time import monotonic
+
+from firebase_admin import auth
+from flask import g, request
+from flask_sock import Sock
+from simple_websocket import ConnectionClosed
+
+from app.api import chat
+from app.core.monitoring import limited
+from app.providers.transcription import SpeechUnavailable
+from app.services.company_service import company_service
+
+
+def install_browser_voice(app, origins):
+    # Leave capacity for REST requests in the current eight-thread deployment.
+    slots = BoundedSemaphore(3)
+    app.config["SOCK_SERVER_OPTIONS"] = {"max_message_size": 65536, "ping_interval": 25}
+    sock = Sock(app)
+
+    @sock.route("/api/agent/companies/<company_id>/voice/stream")
+    def voice(socket, company_id):
+        def send(kind, **data):
+            socket.send(json.dumps({"type": kind, **data}))
+
+        origin = request.headers.get("Origin", "")
+        allowed = (bool(re.fullmatch(r"http://(?:127\.0\.0\.1|localhost)(?::\d+)?", origin))
+                   if origins == "*" else any(rule.fullmatch(origin) for rule in origins))
+        if not allowed or not re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", company_id):
+            return
+        if not slots.acquire(blocking=False):
+            send("error", error="Voice is busy. Please try again shortly.")
+            return
+        try:
+            raw = socket.receive(timeout=5)
+            try:
+                hello = json.loads(raw) if isinstance(raw, str) else None
+                if not isinstance(hello, dict) or not isinstance(hello.get("token"), str):
+                    raise ValueError
+                user = auth.verify_id_token(hello["token"], check_revoked=True)
+                if not isinstance(user.get("uid"), str) or not user["uid"]:
+                    raise ValueError
+            except Exception:
+                send("error", error="Sign in to use voice.")
+                return
+            membership = company_service.membership(user["uid"], company_id)
+            if not membership or membership.get("role") not in ("owner", "admin", "agent"):
+                send("error", error="Voice is unavailable for this workspace.")
+                return
+            g.user = {"uid": user["uid"]}
+            g.company_role = membership["role"]
+            if limited("chat", 60):
+                send("error", error="Too many requests. Try again shortly.")
+                return
+            thread_id = hello.get("conversation_id")
+            if thread_id is not None and not chat.owned_thread(company_id, thread_id):
+                send("error", error="Conversation unavailable.")
+                return
+            rate = hello.get("rate")
+            if type(rate) is not int or not 8000 <= rate <= 48000:
+                send("error", error="Unsupported microphone sample rate.")
+                return
+            send("ready")
+            pcm = bytearray()
+            deadline = monotonic() + 92
+            while monotonic() < deadline:
+                frame = socket.receive(timeout=min(8, max(0, deadline - monotonic())))
+                if frame == "end":
+                    break
+                if (not isinstance(frame, bytes) or not frame or len(frame) % 2
+                        or len(pcm) + len(frame) > rate * 2 * 90):
+                    send("error", error="Recording interrupted or too long.")
+                    return
+                pcm.extend(frame)
+            else:
+                send("error", error="Recording timed out.")
+                return
+            data = io.BytesIO()
+            with wave.open(data, "wb") as wav:
+                wav.setparams((1, 2, rate, 0, "NONE", "NONE"))
+                wav.writeframes(pcm)
+            try:
+                message, language = chat.transcribe(data.getvalue())
+            except ValueError as error:
+                send("error", error=str(error))
+                return
+            except SpeechUnavailable:
+                send("error", error="Transcription unavailable. Please type your question.")
+                return
+            send("transcript", text=message)
+            try:
+                result = chat.answer_turn(company_id, message, language, True, thread_id, None)
+            except chat.InvalidTurn as error:
+                send("error", error=str(error))
+                return
+            send("reply", **result)
+            send("audio", url=chat.reply_audio(company_id, result["response"], language))
+        except ConnectionClosed:
+            return
+        finally:
+            slots.release()

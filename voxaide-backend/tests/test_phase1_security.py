@@ -21,7 +21,6 @@ OWNER = {"Authorization": "Bearer fixture:user_demo_company"}
     "/api/billing/companies/demo_company/quota",
     "/api/companies/demo_company/appointments",
     "/api/companies/demo_company/knowledge/documents",
-    "/api/companies/demo_company/call-logs",
 ])
 def test_identity_and_membership_required(client, path):
     forged = {"Authorization": "Bearer dev_token_demo_company", "X-Test-User-Id": "user_demo_company"}
@@ -45,16 +44,11 @@ def test_no_implicit_membership(client):
     assert client.post("/talk").status_code == 401
     assert client.post("/api/companies/workspace").status_code == 401
     assert client.post("/api/companies/demo_company/phone-numbers",
-                       headers=OWNER, json={"phone_number": "+15550101"}).status_code == 403
+                       headers=OWNER, json={"phone_number": "+15550101"}).status_code == 404
 
 
-def test_unauthorized_provider_events(client, twilio_post, monkeypatch):
-    path = "/api/telephony/voice/inbound?company_id=demo_company"
-    with monkeypatch.context() as missing:
-        missing.delenv("TWILIO_AUTH_TOKEN")
-        assert client.post(path).status_code == 503
-    assert twilio_post(client, path, {"To": "+19999990123", "CallSid": "CAfixture"}).status_code == 404
-    assert client.post(path).status_code == 403
+def test_retired_phone_route_and_unsigned_payment_webhook(client, monkeypatch):
+    assert client.post("/api/telephony/voice/inbound").status_code == 404
     monkeypatch.setenv("RAZORPAY_WEBHOOK_SECRET", "test")
     assert client.post("/api/billing/webhook/razorpay", json={},
                        headers={"X-Razorpay-Signature": "invalid"}).status_code == 403

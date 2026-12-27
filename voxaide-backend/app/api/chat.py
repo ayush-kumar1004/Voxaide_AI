@@ -12,6 +12,10 @@ from app.services.company_service import company_service
 from app.core.monitoring import limited
 
 
+class InvalidTurn(ValueError):
+    pass
+
+
 def owned_thread(company_id, thread_id):
     if not isinstance(thread_id, str) or not re.fullmatch(r"conv_[a-f0-9]{10,32}", thread_id):
         return None
@@ -78,11 +82,20 @@ def chat_turn(company_id):
             return jsonify(error="Transcription unavailable. Please type your question."), 503
     else:
         message = data.get("message")
+    try:
+        result = answer_turn(company_id, message, language, voice, thread_id, data.get("agent_id"))
+    except InvalidTurn as exc:
+        return jsonify(error=str(exc)), 400
+    if voice or data.get("synthesize_audio") is True:
+        result["audio_url"] = reply_audio(company_id, result["response"], language, data.get("agent_id"))
+    return jsonify(result)
+
+
+def answer_turn(company_id, message, language, voice, thread_id, agent_id):
     if not isinstance(message, str) or not 1 <= len(message.strip()) <= 4000:
-        return jsonify(error="Send a message of 1–4000 characters"), 400
-    agent_id = data.get("agent_id")
+        raise InvalidTurn("Send a message of 1–4000 characters")
     if agent_id is not None and not isinstance(agent_id, str):
-        return jsonify(error="Invalid agent"), 400
+        raise InvalidTurn("Invalid agent")
     channel = "web_voice" if voice else "web_text"
     response = agent_orchestrator.process(AgentRequest(
         company_id=company_id, user_id=g.user["uid"], role=g.company_role, message=message.strip(),
@@ -90,20 +103,19 @@ def chat_turn(company_id):
         metadata={"channel": channel, "language": language},
     ))
 
-    audio_url = None
-    if voice or data.get("synthesize_audio") is True:
-        base = request.host_url.rstrip("/")
-        if request.headers.get("X-Forwarded-Proto") == "https" or "onrender.com" in request.host:
-            base = base.replace("http://", "https://")
-        try:
-            agent = company_service.get_agent(company_id, agent_id=agent_id)
-            audio_url = audio_service.synthesize_speech_url(
-                text=response.text, base_url=base, lang_code=language, voice_model=agent.voice_model)
-        except Exception:
-            # The answer has already been persisted. Never ask the client to replay it.
-            audio_url = None
-
-    return jsonify(response=response.text, action_id=response.metadata.get("action_id"), user_message=message.strip(), channel=channel,
-                   conversation_id=response.conversation_id, audio_url=audio_url,
+    return dict(response=response.text, action_id=response.metadata.get("action_id"), user_message=message.strip(), channel=channel,
+                   conversation_id=response.conversation_id, audio_url=None,
                    sources=response.sources, tool_calls=response.tool_calls,
                    should_escalate=response.should_escalate, latency_ms=response.latency_ms)
+
+
+def reply_audio(company_id, text, language, agent_id=None):
+    base = request.host_url.rstrip("/")
+    if request.headers.get("X-Forwarded-Proto") == "https" or "onrender.com" in request.host:
+        base = base.replace("http://", "https://")
+    try:
+        agent = company_service.get_agent(company_id, agent_id=agent_id)
+        return audio_service.synthesize_speech_url(
+            text=text, base_url=base, lang_code=language, voice_model=agent.voice_model)
+    except Exception:
+        return None

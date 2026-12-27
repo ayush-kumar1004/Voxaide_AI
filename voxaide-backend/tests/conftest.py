@@ -57,20 +57,6 @@ def isolate_providers(monkeypatch, tmp_path):
     monkeypatch.setattr(audio_service, "static_audio_dir", str(tmp_path))
 
 
-@pytest.fixture
-def twilio_post(monkeypatch):
-    from twilio.request_validator import RequestValidator
-    origin = "https://voice.example.com"
-    monkeypatch.setenv("TWILIO_PUBLIC_URL", origin)
-    monkeypatch.setenv("TWILIO_AUTH_TOKEN", "fixture-secret")
-
-    def post(client, path, data):
-        signature = RequestValidator("fixture-secret").compute_signature(origin + path, data)
-        return client.post(path, data=data, headers={"X-Twilio-Signature": signature})
-
-    return post
-
-
 def pytest_addoption(parser):
     parser.addoption("--pg-bin", help="Use a disposable native cluster instead of Docker for --calendar-lab")
     parser.addoption("--calendar-lab", action="store_true", help="Start disposable local PostgreSQL and Firestore emulator")

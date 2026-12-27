@@ -6,6 +6,7 @@ test("type, record real browser audio, restore, follow up and reset", async ({ p
   const requests: (string | null)[] = [];
   let closed = false;
   let wave = false;
+  await page.routeWebSocket("**/voice/stream", ws => ws.close());
   await page.route("**/*", async route => {
     const req = route.request();
     const url = new URL(req.url());
@@ -88,8 +89,7 @@ test("type, record real browser audio, restore, follow up and reset", async ({ p
   expect(requests).toEqual([null, id, id, null]);
 });
 
-test("dashboard exact lookup and explicit outbound approval with intercepted requests", async ({page}) => {
-  const calls: Record<string, unknown>[] = [];
+test("dashboard exact lookup with intercepted requests", async ({page}) => {
   const lookup: Record<string, string>[] = [];
   await page.route("**/*", async route => {
     const request = route.request();
@@ -104,20 +104,12 @@ test("dashboard exact lookup and explicit outbound approval with intercepted req
     `});
     if (!path.startsWith("/api/")) return route.continue();
     if (path.endsWith("/workspace")) return route.fulfill({json:{company_id:"demo_company"}});
-    if (path.endsWith("/phone-numbers")) return route.fulfill({json:{
-      phone_numbers:[{id:"line", phone_number:"+15550000001", label:"Support", provider:"twilio"}],
-      outbound_destinations:["+15550000002"],
-    }});
     if (path.endsWith("/connectors/postgres")) return route.fulfill({json:{
       connected:true, connector:{allowed_tables:["orders"], schemas:{orders:["reference","status"]}},
     }});
     if (path.endsWith("/postgres/query")) {
       lookup.push(request.postDataJSON());
       return route.fulfill({json:{data:[{reference:"REF123",status:"shipped"}]}});
-    }
-    if (path.endsWith("/telephony/outbound")) {
-      calls.push(request.postDataJSON());
-      return route.fulfill({status:201,json:{call_sid:"CAfixture"}});
     }
     return route.fulfill({status:404,json:{}});
   });
@@ -127,13 +119,51 @@ test("dashboard exact lookup and explicit outbound approval with intercepted req
   await page.getByRole("button",{name:"Look up record"}).click();
   await expect(page.getByText("shipped",{exact:true})).toBeVisible();
   expect(lookup).toEqual([{view:"orders", column:"reference", value:"REF123"}]);
-  await page.getByRole("tab",{name:"Phone & Voice"}).click();
-  await page.getByLabel("Approved destination").selectOption("+15550000002");
-  page.once("dialog", dialog => dialog.dismiss());
-  await page.getByRole("button",{name:"Place call",exact:true}).click();
-  expect(calls).toHaveLength(0);
-  page.once("dialog", dialog => dialog.accept());
-  await page.getByRole("button",{name:"Place call",exact:true}).click();
-  await expect(page.getByText("Call submitted to Twilio.")).toBeVisible();
-  expect(calls).toEqual([{from:"+15550000001",to:"+15550000002",confirmed:true,request_id:expect.stringMatching(/^[a-f0-9]{32}$/)}]);
+});
+
+test("streams microphone frames before stop and displays transcript before audio", async ({page}) => {
+  let frames = 0;
+  let postedAudio = false;
+  await page.route("**/*", route => {
+    const url = new URL(route.request().url());
+    if (url.origin !== "http://127.0.0.1:15173") return route.abort();
+    if (url.pathname === "/src/firebase.ts") return route.fulfill({
+      contentType: "application/javascript",
+      body: `
+        const currentUser = {uid:"fixture", getIdToken:async()=>"fixture"};
+        const listen = cb => { cb(currentUser); return () => {}; };
+        export const auth = {currentUser, onIdTokenChanged:listen, onAuthStateChanged:listen};
+        export const app={},db={},googleProvider={},githubProvider={};
+      `,
+    });
+    if (url.pathname.endsWith("/workspace")) return route.fulfill({json:{company_id:"demo_company"}});
+    if (url.pathname.endsWith("/agent/chat")) {
+      postedAudio = true;
+      return route.fulfill({status:500,json:{}});
+    }
+    return route.continue();
+  });
+  await page.routeWebSocket("**/voice/stream", ws => {
+    ws.onMessage(data => {
+      if (typeof data !== "string") {
+        expect(data.length % 2).toBe(0);
+        frames++;
+      } else if (data === "end") {
+        ws.send(JSON.stringify({type:"transcript",text:"What is the X1 warranty?"}));
+        ws.send(JSON.stringify({type:"reply",response:"Six months.",user_message:"What is the X1 warranty?",
+          conversation_id:"conv_1234567890",sources:[{document_name:"warranty.txt"}]}));
+        ws.send(JSON.stringify({type:"audio",url:null}));
+      } else {
+        expect(JSON.parse(data)).toMatchObject({token:"fixture",rate:16000});
+        ws.send(JSON.stringify({type:"ready"}));
+      }
+    });
+  });
+  await page.goto("/customer-chat");
+  await page.getByRole("button",{name:"Speak Query",exact:true}).first().click();
+  await expect.poll(() => frames).toBeGreaterThan(0);
+  await page.getByRole("button",{name:"Stop Recording"}).click();
+  await expect(page.getByText("What is the X1 warranty?",{exact:true})).toBeVisible();
+  await expect(page.getByText("Six months.",{exact:true})).toBeVisible();
+  expect(postedAudio).toBe(false);
 });

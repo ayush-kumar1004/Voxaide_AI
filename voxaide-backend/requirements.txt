@@ -27,11 +27,8 @@ edge-tts>=7.0.0
 # --- Database Connectors ---
 psycopg2-binary>=2.9.9
 
-twilio>=9,<10
 pypdf>=5
 python-docx>=1.1
 cryptography>=43
 tzdata>=2024.1
 flask-sock>=0.7,<1
-av>=14,<18
-audioop-lts>=0.2; python_version >= "3.13"

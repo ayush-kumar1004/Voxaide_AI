@@ -1,4 +1,4 @@
-import { LookupForm, OutboundCall } from "@/components/BusinessActions";
+import { LookupForm } from "@/components/BusinessActions";
 import { apiFetch, apiBaseUrl } from "@/services/api";
 import { useState, useEffect, useCallback, useRef } from "react";
 import Navigation from "@/components/Navigation";
@@ -22,13 +22,11 @@ import {
   Building2,
   FileSpreadsheet,
   Calendar,
-  Phone,
   Bot,
   Send,
   Sparkles,
   Clock,
   ShieldAlert,
-  PhoneIncoming,
   Database,
   Link2,
   ShieldCheck,
@@ -39,8 +37,6 @@ import {
   Play,
   Volume2,
   VolumeX,
-  PhoneOff,
-  PhoneCall,
   Mic,
   MicOff,
   Zap,
@@ -99,17 +95,6 @@ interface AnalyticsData {
   categories: Array<{ category: string; percentage: number }>;
 }
 
-interface CallLogItem {
-  call_sid: string;
-  company_id: string;
-  from_number: string;
-  to_number: string;
-  direction: string;
-  status: string;
-  duration_seconds: number;
-  created_at: string;
-}
-
 interface ChatMessage {
   id: string;
   role: "user" | "assistant";
@@ -124,7 +109,6 @@ const Dashboard = ({ companyId }: { companyId: string }) => {
   const [documents, setDocuments] = useState<KnowledgeDoc[]>([]);
   const [appointments, setAppointments] = useState<AppointmentItem[]>([]);
   const [conversations, setConversations] = useState<ConversationItem[]>([]);
-  const [callLogs, setCallLogs] = useState<CallLogItem[]>([]);
   const [analytics, setAnalytics] = useState<AnalyticsData | null>(null);
 
   const [isLoadingDocs, setIsLoadingDocs] = useState<boolean>(false);
@@ -133,11 +117,6 @@ const Dashboard = ({ companyId }: { companyId: string }) => {
   const [searchResults, setSearchResults] = useState<unknown[]>([]);
   const [isSearching, setIsSearching] = useState<boolean>(false);
 
-  // Phone registration
-  const [newPhoneNumber, setNewPhoneNumber] = useState<string>("");
-  const [newPhoneLabel, setNewPhoneLabel] = useState<string>("Main Support Line");
-  const [destinations, setDestinations] = useState<string[]>([]);
-  const [phoneNumbers, setPhoneNumbers] = useState<{id:string; phone_number:string; label:string; provider:string}[]>([]);
 
   // Test Agent Chat
   const [actionId, setActionId] = useState<string>();
@@ -205,25 +184,6 @@ const Dashboard = ({ companyId }: { companyId: string }) => {
       }
     } catch (err) {
       console.error("Failed to load analytics", err);
-    }
-  }, [companyId]);
-
-  const loadTelephony = useCallback(async (targetCompany = companyId) => {
-    try {
-      const res1 = await apiFetch(`${apiBaseUrl}/api/companies/${targetCompany}/phone-numbers`);
-      if (res1.ok) {
-        const data1 = await res1.json();
-        setPhoneNumbers(data1.phone_numbers || []);
-        setDestinations(data1.outbound_destinations || []);
-      }
-
-      const res2 = await apiFetch(`${apiBaseUrl}/api/companies/${targetCompany}/call-logs`);
-      if (res2.ok) {
-        const data2 = await res2.json();
-        setCallLogs(data2.call_logs || []);
-      }
-    } catch (err) {
-      console.error("Failed to load telephony data", err);
     }
   }, [companyId]);
 
@@ -497,139 +457,15 @@ const Dashboard = ({ companyId }: { companyId: string }) => {
     }
   };
 
-  // Phase 3: Live Telephony & Phone Simulator State
-  const [simCallerNumber, setSimCallerNumber] = useState<string>("+1 (555) 019-2834");
-  const [isSimCallActive, setIsSimCallActive] = useState<boolean>(false);
-  const [simCallSid, setSimCallSid] = useState<string>("");
-  const [simCallTimer, setSimCallTimer] = useState<number>(0);
-  const [simCallTranscript, setSimCallTranscript] = useState<{ role: "caller" | "agent"; text: string; time: string }[]>([]);
-  const [simCallerMessage, setSimCallerMessage] = useState<string>("");
-  const [isSimSpeaking, setIsSimSpeaking] = useState<boolean>(false);
-
-  useEffect(() => {
-    let interval: ReturnType<typeof setInterval> | undefined;
-    if (isSimCallActive) {
-      interval = setInterval(() => {
-        setSimCallTimer(prev => prev + 1);
-      }, 1000);
-    } else {
-      setSimCallTimer(0);
-    }
-    return () => clearInterval(interval);
-  }, [isSimCallActive]);
-
-  const handleStartSimCall = async () => {
-    const newSid = `sim_call_${Math.random().toString(36).substring(2, 9)}`;
-    setSimCallSid(newSid);
-    setIsSimCallActive(true);
-    setSimCallTimer(0);
-    const greetingText = "Thank you for calling support! How may I assist you today?";
-    const initialTranscript = [{
-      role: "agent" as const,
-      text: greetingText,
-      time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-    }];
-    setSimCallTranscript(initialTranscript);
-
-    try {
-      setIsSimSpeaking(true);
-      const res = await apiFetch(`${apiBaseUrl}/api/agent/companies/${companyId}/voice/preview`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: greetingText, voice_model: "en-US-JennyNeural", provider: "edge-tts" })
-      });
-      const data = await res.json();
-      if (res.ok && data.preview_url) {
-        const audio = new Audio(data.preview_url);
-        audio.onended = () => setIsSimSpeaking(false);
-        audio.onerror = () => setIsSimSpeaking(false);
-        await audio.play();
-      } else {
-        setIsSimSpeaking(false);
-      }
-    } catch {
-      setIsSimSpeaking(false);
-    }
-    toast({ title: "Call Connected", description: `Inbound line active from ${simCallerNumber}` });
-  };
-
-  const handleSendSimCallTurn = async (customMessage?: string) => {
-    const messageToSend = customMessage || simCallerMessage;
-    if (!messageToSend.trim()) return;
-
-    const userTurn = {
-      role: "caller" as const,
-      text: messageToSend,
-      time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-    };
-    setSimCallTranscript(prev => [...prev, userTurn]);
-    setSimCallerMessage("");
-    setIsSimSpeaking(true);
-
-    try {
-      const res = await apiFetch(`${apiBaseUrl}/api/companies/${companyId}/telephony/simulate-call`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          message: messageToSend,
-          caller_phone: simCallerNumber,
-          call_sid: simCallSid
-        })
-      });
-
-      const data = await res.json();
-      if (res.ok && data.success) {
-        const agentTurn = {
-          role: "agent" as const,
-          text: data.response,
-          time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-        };
-        setSimCallTranscript(prev => [...prev, agentTurn]);
-
-        if (data.audio_url) {
-          const audio = new Audio(data.audio_url);
-          audio.onended = () => {
-            setIsSimSpeaking(false);
-            if (data.is_completed) {
-              handleEndSimCall();
-            }
-          };
-          audio.onerror = () => setIsSimSpeaking(false);
-          await audio.play();
-        } else {
-          setIsSimSpeaking(false);
-        }
-
-        if (data.is_completed) {
-          toast({ title: "Call Concluded", description: "Agent politely concluded the telephone conversation." });
-        }
-      } else {
-        setIsSimSpeaking(false);
-        toast({ title: "Call Error", description: data.error || "Failed to process call turn.", variant: "destructive" });
-      }
-    } catch (err) {
-      setIsSimSpeaking(false);
-      toast({ title: "Call Error", description: (err instanceof Error ? err.message : ""), variant: "destructive" });
-    }
-  };
-
-  const handleEndSimCall = async () => {
-    setIsSimCallActive(false);
-    toast({ title: "Call Ended", description: `Call duration: ${simCallTimer} seconds logged.` });
-    loadTelephony(companyId);
-    loadQuota(companyId);
-  };
-
   const refreshAll = useCallback((targetCompany = companyId) => {
     loadDocuments(targetCompany);
     loadAppointments(targetCompany);
     loadConversations(targetCompany);
     loadAnalytics(targetCompany);
-    loadTelephony(targetCompany);
     loadDbConnector(targetCompany);
     loadAgents(targetCompany);
     loadQuota(targetCompany);
-  }, [companyId, loadDocuments, loadAppointments, loadConversations, loadAnalytics, loadTelephony, loadDbConnector, loadAgents, loadQuota]);
+  }, [companyId, loadDocuments, loadAppointments, loadConversations, loadAnalytics, loadDbConnector, loadAgents, loadQuota]);
 
   useEffect(() => {
     refreshAll(companyId);
@@ -749,29 +585,6 @@ const Dashboard = ({ companyId }: { companyId: string }) => {
     }
   };
 
-  const handleRegisterPhone = async () => {
-    if (!newPhoneNumber.trim()) return;
-    try {
-      const res = await apiFetch(`${apiBaseUrl}/api/companies/${companyId}/phone-numbers`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ phone_number: newPhoneNumber, label: newPhoneLabel })
-      });
-      if (res.ok) {
-        toast({
-          title: "Phone Connected",
-          description: "Number assigned. Configure the voice and status callbacks in Twilio."
-        });
-        setNewPhoneNumber("");
-        loadTelephony(companyId);
-      } else {
-        toast({title: "Number unavailable", description: (await res.json()).error, variant: "destructive"});
-      }
-    } catch (err) {
-      console.error(err);
-    }
-  };
-
   const handleSendTestChat = async (messageText?: string, decision?: "confirm" | "decline") => {
     const textToSend = messageText || chatInput;
     if (!textToSend.trim() || isChatLoading) return;
@@ -862,14 +675,6 @@ const Dashboard = ({ companyId }: { companyId: string }) => {
                   </span>
                 </div>
                 <div className="h-3 w-px bg-border" />
-                <div className="flex items-center gap-1.5" title="Call minutes used this billing cycle">
-                  <Phone className="h-3.5 w-3.5 text-emerald-600" />
-                  <span className="text-muted-foreground">Call Mins:</span>
-                  <span className="font-semibold text-foreground">
-                    {quotaData?.quotas?.call_minutes_used ?? 0} / {quotaData?.quotas?.max_call_minutes ?? 2500}
-                  </span>
-                </div>
-                <div className="h-3 w-px bg-border" />
                 <a
                   href="/pricing"
                   className="text-primary hover:underline text-[11px] font-semibold flex items-center gap-0.5"
@@ -932,11 +737,10 @@ const Dashboard = ({ companyId }: { companyId: string }) => {
             <Card className="p-6">
               <div className="flex items-center space-x-4">
                 <div className="p-2.5 bg-blue-500/10 rounded-lg text-blue-600">
-                  <PhoneIncoming className="h-6 w-6" />
+                  <Mic className="h-6 w-6" />
                 </div>
                 <div>
-                  <div className="text-2xl font-bold">{callLogs.length || phoneNumbers.length}</div>
-                  <div className="text-xs text-muted-foreground">Telephony Calls / Lines</div>
+                  <a href="/customer-chat" className="font-semibold underline underline-offset-4">Test browser voice</a>
                 </div>
               </div>
             </Card>
@@ -967,7 +771,7 @@ const Dashboard = ({ companyId }: { companyId: string }) => {
               <TabsTrigger value="connectors">Database</TabsTrigger>
               <TabsTrigger value="appointments">Appointments</TabsTrigger>
               <TabsTrigger value="conversations">Inbox</TabsTrigger>
-              <TabsTrigger value="telephony">Phone & Voice</TabsTrigger>
+              <TabsTrigger value="voice">Voice</TabsTrigger>
               <TabsTrigger value="test_agent" className="text-primary font-semibold">
                 <Sparkles className="h-3.5 w-3.5 mr-1 text-primary" /> Test Agent
               </TabsTrigger>
@@ -1772,224 +1576,12 @@ const Dashboard = ({ companyId }: { companyId: string }) => {
               </div>
             </TabsContent>
 
-            {/* 5. Telephony & Numbers Tab */}
-            <TabsContent value="telephony" className="space-y-6">
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-                <Card className="p-6 lg:col-span-1">
-                  <h3 className="text-lg font-semibold mb-2 flex items-center gap-2">
-                    <Phone className="h-5 w-5 text-primary" /> Connect Phone Number
-                  </h3>
-                  <p className="text-xs text-muted-foreground mb-4">
-                    A platform admin can assign a verified Twilio voice number to {companyId}. Configure both callbacks in Twilio.
-                  </p>
-                  <div className="space-y-3">
-                    <div>
-                      <label className="text-xs font-medium text-muted-foreground">Phone Number</label>
-                      <Input
-                        placeholder="+1 (415) 555-2671"
-                        value={newPhoneNumber}
-                        onChange={(e) => setNewPhoneNumber(e.target.value)}
-                        className="mt-1 text-sm"
-                      />
-                    </div>
-                    <div>
-                      <label className="text-xs font-medium text-muted-foreground">Label</label>
-                      <Input
-                        placeholder="Customer Service Line"
-                        value={newPhoneLabel}
-                        onChange={(e) => setNewPhoneLabel(e.target.value)}
-                        className="mt-1 text-sm"
-                      />
-                    </div>
-                    <Button className="w-full" onClick={handleRegisterPhone} disabled={!newPhoneNumber.trim()}>
-                      Connect Number
-                    </Button>
-                  </div>
-
-                  <div className="mt-6 p-3 bg-muted/60 rounded-lg text-xs space-y-1.5 border border-border">
-                    <div className="font-semibold text-foreground">Twilio Webhook URL:</div>
-                    <code className="text-[11px] block p-1.5 bg-background rounded border border-border break-all font-mono">
-                      {apiBaseUrl}/api/telephony/voice/inbound
-                    </code>
-                    <p className="text-muted-foreground text-[10px]">
-                      Set the voice webhook above and the call status callback below to POST.
-                      <code className="block break-all">{apiBaseUrl}/api/telephony/voice/status</code>
-                    </p>
-                  </div>
-                </Card>
-
-                <Card className="p-6 lg:col-span-2 space-y-6">
-                  {/* Live Phone Call Simulator */}
-                  <div className="p-5 rounded-xl border border-primary/20 bg-primary/[0.02]">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
-                      <div>
-                        <h4 className="text-base font-bold text-foreground flex items-center gap-2">
-                          <PhoneIncoming className="h-4 w-4 text-primary" /> Live Phone Call Simulator
-                        </h4>
-                        <p className="text-xs text-muted-foreground">
-                          Test your voice agent's real phone call behavior, natural latency, and audio synthesis in-browser.
-                        </p>
-                      </div>
-                      {!isSimCallActive ? (
-                        <div className="flex flex-col sm:flex-row gap-y-2 items-center gap-2">
-                          <Input
-                            placeholder="Caller ID (e.g. +1 555-019-2834)"
-                            value={simCallerNumber}
-                            onChange={(e) => setSimCallerNumber(e.target.value)}
-                            className="h-8 w-44 text-xs font-mono"
-                          />
-                          <Button
-                            size="sm"
-                            className="h-8 bg-emerald-600 hover:bg-emerald-700 text-white font-medium text-xs flex items-center gap-1.5 shadow-sm"
-                            onClick={handleStartSimCall}
-                          >
-                            <PhoneCall className="h-3.5 w-3.5" /> Call Inbound Line
-                          </Button>
-                        </div>
-                      ) : (
-                        <div className="flex items-center gap-3">
-                          <Badge variant="outline" className="bg-emerald-500/10 text-emerald-600 border-emerald-500/30 flex items-center gap-1.5 font-mono text-xs">
-                            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping" />
-                            Connected {String(Math.floor(simCallTimer / 60)).padStart(2, '0')}:{String(simCallTimer % 60).padStart(2, '0')}
-                          </Badge>
-                          <Button
-                            size="sm"
-                            variant="destructive"
-                            className="h-8 text-xs flex items-center gap-1.5"
-                            onClick={handleEndSimCall}
-                          >
-                            <PhoneOff className="h-3.5 w-3.5" /> End Call
-                          </Button>
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Active Call Console */}
-                    {isSimCallActive ? (
-                      <div className="space-y-3 pt-3 border-t border-border">
-                        {/* Transcript Box */}
-                        <div className="h-44 overflow-y-auto p-3 rounded-lg bg-background border border-border space-y-2.5 text-xs font-mono">
-                          {simCallTranscript.map((turn, i) => (
-                            <div key={i} className={`flex gap-2 ${turn.role === 'caller' ? 'justify-end' : 'justify-start'}`}>
-                              <div className={`max-w-[80%] p-2 rounded-lg ${turn.role === 'caller' ? 'bg-primary text-white' : 'bg-muted text-foreground border border-border'}`}>
-                                <div className="text-[10px] opacity-75 mb-0.5 flex items-center justify-between gap-2">
-                                  <span>{turn.role === 'caller' ? `Caller (${simCallerNumber})` : 'AI Voice Agent'}</span>
-                                  <span>{turn.time}</span>
-                                </div>
-                                <div className="text-xs font-sans">{turn.text}</div>
-                              </div>
-                            </div>
-                          ))}
-                          {isSimSpeaking && (
-                            <div className="flex items-center gap-2 text-xs text-primary font-sans italic">
-                              <Volume2 className="h-3.5 w-3.5 animate-pulse" /> Agent is speaking on line...
-                            </div>
-                          )}
-                        </div>
-
-                        {/* Caller Quick Test Prompts */}
-                        <div className="flex flex-wrap gap-1.5">
-                          <span className="text-[11px] text-muted-foreground self-center">Caller:</span>
-                          {[
-                            "Where is my order #ZMT-8492?",
-                            "Can I book an appointment tomorrow at 11 AM?",
-                            "What are your business hours?",
-                            "Thank you, goodbye!"
-                          ].map((promptText, idx) => (
-                            <button
-                              key={idx}
-                              type="button"
-                              onClick={() => handleSendSimCallTurn(promptText)}
-                              disabled={isSimSpeaking}
-                              className="text-[10px] px-2 py-1 rounded-full bg-muted hover:bg-muted/80 text-foreground border border-border transition-colors"
-                            >
-                              "{promptText}"
-                            </button>
-                          ))}
-                        </div>
-
-                        {/* Caller Voice/Text Input */}
-                        <div className="flex gap-2">
-                          <Input
-                            placeholder="Speak or type what the caller says..."
-                            value={simCallerMessage}
-                            onChange={(e) => setSimCallerMessage(e.target.value)}
-                            onKeyDown={(e) => e.key === "Enter" && handleSendSimCallTurn()}
-                            disabled={isSimSpeaking}
-                            className="text-xs h-9 bg-background"
-                          />
-                          <Button
-                            size="sm"
-                            className="h-9 px-3 text-xs"
-                            onClick={() => handleSendSimCallTurn()}
-                            disabled={isSimSpeaking || !simCallerMessage.trim()}
-                          >
-                            <Send className="h-3.5 w-3.5" />
-                          </Button>
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="p-4 text-center border border-dashed rounded-lg bg-background/50 text-xs text-muted-foreground">
-                        <Phone className="h-6 w-6 mx-auto mb-1.5 opacity-40 text-primary" />
-                        Click <strong>"Call Inbound Line"</strong> to start a simulated telephone conversation and hear your voice agent respond.
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Connected Lines & Call Logs */}
-                  <div className="space-y-4 pt-2">
-                    <div>
-                      <h4 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2">
-                        Active Telephone Numbers ({phoneNumbers.length})
-                      </h4>
-                      {phoneNumbers.length === 0 ? (
-                        <div className="text-xs text-muted-foreground p-3 border border-dashed rounded bg-muted/10">
-                          No dedicated phone numbers connected yet. You can connect a Twilio number on the left.
-                        </div>
-                      ) : (
-                        <div className="space-y-2">
-                          {phoneNumbers.map((num) => (
-                            <div key={num.id} className="flex flex-wrap gap-2 items-center justify-between p-3 border border-border rounded-lg bg-muted/20">
-                              <div>
-                                <div className="font-mono font-medium text-sm">{num.phone_number}</div>
-                                <div className="text-xs text-muted-foreground">{num.label} • Provider: {num.provider}</div>
-                              </div>
-                              <OutboundCall companyId={companyId} from={num.phone_number}
-                                destinations={destinations} refresh={() => loadTelephony()} />
-                              <Badge className="bg-green-100 text-green-700">Active</Badge>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="pt-4 border-t border-border">
-                      <h4 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2">
-                        Recent calls ({callLogs.length})
-                      </h4>
-                      {callLogs.length === 0 ? (
-                        <div className="text-xs text-muted-foreground p-4 text-center border border-dashed rounded bg-muted/10">
-                          No calls received yet. Place a test call to your configured Twilio webhook.
-                        </div>
-                      ) : (
-                        <div className="space-y-2 max-h-64 overflow-y-auto">
-                          {callLogs.map((c) => (
-                            <div key={c.call_sid} className="flex items-center justify-between p-2.5 border border-border rounded text-xs">
-                              <div>
-                                <div className="font-semibold">Caller: {c.from_number || "Anonymous"}</div>
-                                <div className="text-muted-foreground text-[11px]">
-                                  To: {c.to_number} • Duration: {c.duration_seconds}s • {formatTimestamp(c.created_at)}
-                                </div>
-                              </div>
-                              <Badge variant="outline">{c.status}</Badge>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                </Card>
-              </div>
+            <TabsContent value="voice">
+              <Card className="space-y-3 p-6">
+                <h2 className="text-xl font-semibold">Browser voice</h2>
+                <p className="text-sm text-muted-foreground">Use your microphone to test your workspace’s knowledge and appointment flow.</p>
+                <Button asChild><a href="/customer-chat">Open Voice Chat</a></Button>
+              </Card>
             </TabsContent>
 
             {/* 6. Test Agent Playground Tab */}

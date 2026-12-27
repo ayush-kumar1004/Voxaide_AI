@@ -11,7 +11,6 @@ os.environ["APP_ENV"] = "testing"
 
 from app import app
 from app.services.company_service import company_service
-from app.services.telephony_service import telephony_service
 from app.services.audio_service import audio_service
 from app.services.conversation_service import conversation_service
 from app.services.appointment_service import appointment_service
@@ -45,76 +44,7 @@ def telephony_tenants():
         phone_number="+14155559999"
     )
     # Register telephone numbers in telephony service
-    telephony_service.register_phone_number(c1.id, "+14155552671", label="Beacon Line")
-    telephony_service.register_phone_number(c2.id, "+14155559999", label="Nova Line")
     return c1, c2
-
-def test_1_phone_number_lookup(telephony_tenants):
-    c1, c2 = telephony_tenants
-    assert telephony_service.get_company_for_phone_number("+14155552671") == c1.id
-    assert telephony_service.get_company_for_phone_number("+14155559999") == c2.id
-    assert telephony_service.get_company_for_phone_number("+19999999999") is None
-
-def test_2_inbound_call_twiml(twilio_post, client, telephony_tenants):
-    c1, _ = telephony_tenants
-    res = twilio_post(client,
-        "/api/telephony/voice/inbound",
-        data={
-            "From": "+16505551234",
-            "To": "+14155552671",
-            "CallSid": "CA123456789"
-        }
-    )
-    assert res.status_code == 200
-    assert "text/xml" in res.content_type
-    xml_str = res.data.decode("utf-8")
-    
-    # Parse TwiML XML
-    root = ET.fromstring(xml_str)
-    assert root.tag == "Response"
-    gather = root.find("Gather")
-    assert gather is not None
-    assert f"company_id={c1.id}" in gather.attrib.get("action", "")
-    say = gather.find("Say")
-    assert say is not None
-    assert len(say.text) > 0
-
-def test_3_voice_gather_processes_speech(twilio_post, client, telephony_tenants):
-    c1, _ = telephony_tenants
-    telephony_service.record_call_start("CA123456789", c1.id, "+16505551234", "+14155552671")
-    res = twilio_post(client,
-        f"/api/telephony/voice/gather?company_id={c1.id}",
-        data={
-            "CallSid": "CA123456789",
-            "From": "+16505551234",
-            "To": "+14155552671",
-            "SpeechResult": "What are your business hours?"
-        }
-    )
-    assert res.status_code == 200
-    xml_str = res.data.decode("utf-8")
-    root = ET.fromstring(xml_str)
-    assert root.tag == "Response"
-    # Should have a Gather with Say or Say with answer
-    say = root.find(".//Say")
-    assert say is not None
-    assert len(say.text) > 0
-
-def test_4_call_status_callback(twilio_post, client, telephony_tenants):
-    telephony_service.record_call_start("CA123456789", telephony_tenants[0].id, "+16505551234", "+14155552671")
-    res = twilio_post(client,
-        "/api/telephony/voice/status",
-        data={
-            "CallSid": "CA123456789",
-            "CallDuration": "45",
-            "CallStatus": "completed"
-        }
-    )
-    assert res.status_code == 200
-    log = telephony_service._call_logs.get("CA123456789")
-    assert log is not None
-    assert log["duration_seconds"] == 45
-    assert log["status"] == "completed"
 
 def test_5_conversations_api(client, telephony_tenants):
     c1, _ = telephony_tenants

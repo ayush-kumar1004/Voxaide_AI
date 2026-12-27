@@ -1,23 +1,14 @@
-import base64
-import io
-import json
-import wave
-from types import SimpleNamespace
 from unittest.mock import Mock
-from urllib.parse import urlsplit
-from xml.etree import ElementTree as ET
 
 import pytest
-from twilio.request_validator import RequestValidator
 
 from app import app
-from app.api import media_stream, telephony_routes, chat
+from app.api import chat
 from app.providers.base import LLMResponse, ToolCallRequest
 from app.providers.gemini_provider import GeminiProvider
 from app.services.appointment_service import appointment_service
 from app.services.company_service import company_service
 from app.services.conversation_service import conversation_service
-from app.services.telephony_service import telephony_service
 from app.tools.base import tool_registry
 
 
@@ -111,81 +102,6 @@ def test_unauthorized_database_tool_and_widget(tenant, monkeypatch):
     assert not appointment_service.list_appointments(cid)
 
 
-def test_signed_voice_booking(tenant, monkeypatch, twilio_post):
-    cid, client, _ = tenant
-    telephony_service.register_phone_number(cid, "+15557000000")
-    base = "/api/telephony/voice/"
-    data = {"To":"+15557000000", "From":"+15559999999", "CallSid":"CAvoicefixture"}
-    assert twilio_post(client, base+"inbound", data).status_code == 200
-    model = model_requests(monkeypatch)
-    url = base + "gather?company_id=" + cid
-    assert twilio_post(client, url, dict(data, From="+15551111111")).status_code == 404
-    res = twilio_post(client, url, dict(data, SpeechResult="Book a consultation"))
-    gather = ET.fromstring(res.data).find("Gather")
-    assert gather.get("input") == "dtmf"
-    assert not appointment_service.list_appointments(cid)
-    assert "cancel_appointment" not in str(model.call_args.kwargs["tools"])
-    location = urlsplit(gather.get("action"))
-    for _ in range(2):
-        assert twilio_post(client, location.path+"?"+location.query, dict(data, Digits="1")).status_code == 200
-    booked, = appointment_service.list_appointments(cid)
-    assert booked.customer_phone == data["From"]
-    assert twilio_post(client, base+"status", dict(data, CallStatus="completed", CallDuration="42")).status_code == 200
-    assert twilio_post(client, url, dict(data, SpeechResult="again")).status_code == 404
-
-
-def test_outbound_requires_permission_allowlist_and_confirmation(tenant, monkeypatch):
-    cid, client, headers = tenant
-    telephony_service.register_phone_number(cid, "+15550000001")
-    endpoint = f"/api/companies/{cid}/telephony/outbound"
-    body = {"from":"+15550000001", "to":"+15550000002", "confirmed":True, "request_id":"e"*32}
-    from google.api_core.exceptions import AlreadyExists
-    db = Mock()
-    request_doc = db.collection().document().collection().document()
-    request_doc.create.side_effect = [None, AlreadyExists("duplicate")]
-    monkeypatch.setattr(telephony_routes, "get_firestore_client", lambda: db)
-    provider = Mock()
-    provider.calls.create.return_value.sid = "CAoutboundtest"
-    monkeypatch.setattr(telephony_routes, "twilio_client", lambda: provider)
-    monkeypatch.setenv("TWILIO_PUBLIC_URL", "https://example.com")
-    assert client.post(endpoint, headers=headers, json=body).status_code == 403
-    monkeypatch.setattr("firebase_admin.auth.verify_id_token", lambda *a, **kw: {"uid":"alice","admin":True})
-    assert client.post(endpoint, headers=headers, json=body).status_code == 403
-    monkeypatch.setenv("TWILIO_OUTBOUND_ALLOWLIST", json.dumps({cid:[body["to"]]}))
-    assert client.post(endpoint, headers=headers, json=dict(body, confirmed=False)).status_code == 403
-    assert client.post(endpoint, headers=headers, json=body).status_code == 201
-    assert client.post(endpoint, headers=headers, json=body).status_code == 409
-    provider.calls.create.assert_called_once()
-
-
-def test_signed_media_stream_and_audio(tenant, monkeypatch):
-    cid, _, _ = tenant
-    monkeypatch.setenv("TWILIO_AUTH_TOKEN", "fixture")
-    monkeypatch.setenv("TWILIO_PUBLIC_URL", "https://voice.example.com")
-    signed = RequestValidator("fixture").compute_signature("https://voice.example.com" + media_stream.PATH, {})
-    assert media_stream.valid_handshake(signed) and not media_stream.valid_handshake("bad")
-    sid = "CAmedia"
-    telephony_service.record_call_start(sid, cid, "+15550000001", "+15550000002")
-    sent = []
-    def frames():
-        yield {"event":"start", "start":{"callSid":sid, "streamSid":"MZtest"}}
-        yield sent[-1]
-        for audio in [bytes([32])*1600, bytes([255])*5600]:
-            yield {"event":"media","streamSid":"MZtest","media":{"payload":base64.b64encode(audio).decode()}}
-        yield {"event":"stop","streamSid":"MZtest"}
-    def transcribe(raw):
-        with wave.open(io.BytesIO(raw)) as wav:
-            assert wav.getframerate() == 8000 and wav.getnframes() == 7200
-        return "Hello", "en"
-    messages = frames()
-    monkeypatch.setattr(media_stream, "transcribe", transcribe)
-    monkeypatch.setattr(media_stream, "playback", lambda text: bytes([255])*100)
-    media_stream.bridge(SimpleNamespace(receive=lambda timeout:json.dumps(next(messages)),
-                                        send=lambda frame:sent.append(json.loads(frame))))
-    assert [s["event"] for s in sent] == ["media","mark","media","mark"]
-    assert telephony_service.call(sid)["turns"][0]["text"] == "Hello"
-
-
 def test_changed_appointment_requires_new_approval(tenant, monkeypatch):
     cid, client, headers = tenant
     appt = appointment_service.book_appointment(cid, "Example", "+15551234567", "2099-01-05", "10:00")
@@ -197,16 +113,6 @@ def test_changed_appointment_requires_new_approval(tenant, monkeypatch):
         "conversation_id":proposal["conversation_id"], "action_id":proposal["action_id"], "decision":"confirm"})
     assert "changed" in result.json["response"]
     assert appointment_service.get_appointment(cid, appt.id).status == "scheduled"
-
-
-def test_stream_encodes_raw_mulaw(monkeypatch):
-    def sample(service, text):
-        from pathlib import Path
-        file = Path(service.static_audio_dir) / "sample.wav"
-        file.write_bytes(media_stream.wav_bytes(bytes(16000)))
-        return str(file)
-    monkeypatch.setattr(media_stream.AudioService, "synthesize_to_file", sample)
-    assert media_stream.playback("test") == bytes([255]) * 8000
 
 
 def test_storage_unavailable_never_confirms(tenant, monkeypatch):

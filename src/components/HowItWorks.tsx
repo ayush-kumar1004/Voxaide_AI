@@ -26,7 +26,7 @@ const HowItWorks = () => {
     {
       icon: PhoneCall,
       title: "4. Go Live on Phone & Web",
-      description: "Assign an inbound Twilio phone number or embed our one-line voice/chat widget on your website to automate 80%+ of calls.",
+      description: "Open Voice Chat to try your agent with a microphone, or embed the chat widget on your site.",
       color: "text-amber-500",
       bg: "bg-amber-500/10"
     }
@@ -94,8 +94,8 @@ const HowItWorks = () => {
               <div className="text-xs text-muted-foreground">Zero-Cost Voice Synthesis</div>
             </div>
             <div className="p-4 rounded-xl bg-background/60 border border-border/60">
-              <div className="text-xl font-bold text-primary mb-1">Twilio Streams</div>
-              <div className="text-xs text-muted-foreground">WebSocket Phone Telephony</div>
+              <div className="text-xl font-bold text-primary mb-1">Browser Voice</div>
+              <div className="text-xs text-muted-foreground">Microphone Audio over WebSocket</div>
             </div>
           </div>
         </div>

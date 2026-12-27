@@ -59,38 +59,3 @@ export function LookupForm({ companyId, schemas }: { companyId: string; schemas:
     </div>}
   </form>;
 }
-
-export function OutboundCall({ companyId, from, destinations, refresh }: {
-  companyId: string; from: string; destinations: string[]; refresh: () => void
-}) {
-  const [to, setTo] = useState("");
-  const [calling, setCalling] = useState(false);
-  const [status, setStatus] = useState("");
-  if (!destinations.length) return null;
-  return <div className="space-y-2">
-    <div className="flex flex-wrap gap-2">
-      <select className={control} aria-label="Approved destination" value={to} disabled={calling}
-        onChange={event => { setTo(event.target.value); setStatus(""); }}>
-        <option value="">Approved destination</option>
-        {destinations.map(number => <option key={number}>{number}</option>)}
-      </select>
-      <Button size="sm" disabled={calling || !to} onClick={async () => {
-        if (!window.confirm("Place a real Twilio call from " + from + " to " + to + "? Charges may apply.")) return;
-        setCalling(true);
-        setStatus("");
-        try {
-          const result = await apiFetch(apiBaseUrl + "/api/companies/" + companyId + "/telephony/outbound", {
-            method: "POST", headers: {"Content-Type":"application/json"},
-            body: JSON.stringify({from, to, confirmed:true, request_id:crypto.randomUUID().replace(/-/g, "")}),
-          });
-          const response = await result.json();
-          setStatus(result.ok ? "Call submitted to Twilio." : response.error);
-          refresh();
-        } catch {
-          setStatus("Call status unknown. Check history before retrying.");
-        } finally { setCalling(false); setTo(""); }
-      }}>{calling ? "Submitting…" : "Place call"}</Button>
-    </div>
-    <p role="status" className="text-xs">{status}</p>
-  </div>;
-}
