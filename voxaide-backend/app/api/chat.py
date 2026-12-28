@@ -18,6 +18,16 @@ class InvalidTurn(ValueError):
     pass
 
 
+def selected_chat_agent(company_id, agent_id):
+    if agent_id is not None and (not isinstance(agent_id, str)
+                                 or not re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", agent_id)):
+        raise InvalidTurn("Invalid agent")
+    agent = company_service.get_agent(company_id, agent_id=agent_id)
+    if agent_id is not None and (agent.agent_id != agent_id or agent.status != "active"):
+        raise InvalidTurn("This agent is unavailable. Choose another agent from your dashboard.")
+    return agent
+
+
 def owned_thread(company_id, thread_id):
     if not isinstance(thread_id, str) or not re.fullmatch(r"conv_[a-f0-9]{10,32}", thread_id):
         return None
@@ -72,6 +82,12 @@ def chat_turn(company_id):
         return jsonify(response=reply, conversation_id=thread.id, user_message=data["decision"],
                        sources=[], tool_calls=[], action_id=None)
     language = "en"
+    agent_id = data.get("agent_id")
+    if agent_id is not None:
+        try:
+            selected_chat_agent(company_id, agent_id)
+        except InvalidTurn as exc:
+            return jsonify(error=str(exc)), 400
     if voice:
         recording = request.files.get("audio")
         if not recording or recording.mimetype not in ("audio/wav", "audio/x-wav", "audio/wave"):
@@ -85,11 +101,11 @@ def chat_turn(company_id):
     else:
         message = data.get("message")
     try:
-        result = answer_turn(company_id, message, language, voice, thread_id, data.get("agent_id"))
+        result = answer_turn(company_id, message, language, voice, thread_id, agent_id)
     except InvalidTurn as exc:
         return jsonify(error=str(exc)), 400
     if voice or data.get("synthesize_audio") is True:
-        result["audio_url"] = reply_audio(company_id, result["response"], language, data.get("agent_id"),
+        result["audio_url"] = reply_audio(company_id, result["response"], language, agent_id,
                                           interactive_voice=voice)
     return jsonify(result)
 

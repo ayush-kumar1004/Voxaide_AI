@@ -8,6 +8,7 @@ import { useToast } from "@/hooks/use-toast";
 import { getAuth, createUserWithEmailAndPassword } from "firebase/auth";
 import { getFirestore, doc, setDoc } from "firebase/firestore";
 import { app } from "@/firebase"; // make sure path is correct
+import { startBackend } from "@/services/api";
 
 const Signup = () => {
   const [showPassword, setShowPassword] = useState(false);
@@ -46,6 +47,7 @@ const Signup = () => {
     }
 
     setIsLoading(true);
+    void startBackend().catch(() => {});
 
 const auth = getAuth();
 
@@ -71,7 +73,7 @@ try {
   });
 
 
-  navigate("/", { replace: true });
+  navigate("/dashboard", { replace: true });
 } catch (error) {
   console.error("Signup error:", error);
   toast({
@@ -95,11 +97,9 @@ try {
   };
 
   const benefits = [
-    "Voice-powered AI customer support",
-    "Real-time speech recognition & response",
-    "Custom knowledge base integration",
-    "24/7 automated customer assistance",
-    "Advanced analytics and insights"
+    "Start with a support agent you can customize",
+    "Add your FAQs, policies, or service information",
+    "Try your agent using text or the browser microphone"
   ];
 
   return (
@@ -356,4 +356,4 @@ try {
   );
 };
 
-export default Signup; 
+export default Signup;

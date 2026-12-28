@@ -3,9 +3,10 @@ import { toWave } from "@/services/recording";
 import { openVoiceStream, type VoiceSession } from "@/services/voiceStream";
 import { apiFetch, apiBaseUrl } from "@/services/api";
 import { useState, useRef, useEffect } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import Navigation from "@/components/Navigation";
-import { Mic, MicOff, Send, VolumeX, Volume2, RotateCcw, User, Bot } from "lucide-react";
+import { ArrowLeft, Mic, MicOff, Send, VolumeX, Volume2, RotateCcw, User, Bot } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 
 interface Message {
@@ -35,18 +36,21 @@ const openingMessage = (content: string): Message => ({
   id: "opening-greeting", type: "bot", content, timestamp: new Date(),
 });
 
-const CustomerChat = ({ companyId }: { companyId: string }) => {
+const ChatSession = ({ companyId, agentId }: { companyId: string; agentId?: string }) => {
   const [isRecording, setIsRecording] = useState(false);
   const [liveTranscript, setLiveTranscript] = useState("");
   const [isPlaying, setIsPlaying] = useState(false);
   const [messages, setMessages] = useState<Message[]>([openingMessage(defaultGreeting)]);
   const voiceProfile = useRef({ greeting: defaultGreeting, speechRate: 1 });
+  const [agentName, setAgentName] = useState("");
+  const [profileState, setProfileState] = useState(agentId ? "loading" : "ready");
   const base = apiBaseUrl + "/api/agent/companies/" + companyId;
-  const key = "voxaide:chat:" + auth.currentUser?.uid + ":" + companyId;
+  const key = "voxaide:chat:" + auth.currentUser?.uid + ":" + companyId + (agentId ? ":" + agentId : "");
   const thread = useRef(sessionStorage.getItem(key));
   const [isLoading, setIsLoading] = useState(!!thread.current);
   const [actionId, setActionId] = useState<string>();
   const [restoreFailed, setRestoreFailed] = useState(false);
+  const questionInput = useRef<HTMLInputElement>(null);
   const audio = useRef<HTMLAudioElement | null>(null);
   const timer = useRef<number>();
   const alive = useRef(true);
@@ -54,7 +58,7 @@ const CustomerChat = ({ companyId }: { companyId: string }) => {
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
   const streaming = useRef<{ session: VoiceSession; mic: MediaStream; finish: () => void } | null>(null);
-  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const messageList = useRef<HTMLDivElement>(null);
   const { toast } = useToast();
 
   const stopPlayback = () => {
@@ -73,18 +77,21 @@ const CustomerChat = ({ companyId }: { companyId: string }) => {
   useEffect(() => {
     alive.current = true;
     const controller = new AbortController();
-    apiFetch(base + "/profile", { signal: controller.signal })
+    const profilePath = agentId ? "/profile?agent_id=" + encodeURIComponent(agentId) : "/profile";
+    apiFetch(base + profilePath, { signal: controller.signal })
       .then(async response => {
-        if (!response.ok) return;
+        if (!response.ok) throw new Error("Agent unavailable");
         const profile = await response.json();
         if (controller.signal.aborted) return;
         const greeting = typeof profile.greeting === "string" && profile.greeting.trim() ? profile.greeting : defaultGreeting;
         const speechRate = typeof profile.speech_rate === "number" && profile.speech_rate >= 0.75 && profile.speech_rate <= 1.5
           ? profile.speech_rate : 1;
         voiceProfile.current = { greeting, speechRate };
+        if (typeof profile.agent_name === "string") setAgentName(profile.agent_name);
+        setProfileState("ready");
         setMessages(previous => previous.map(message => message.id === "opening-greeting" ? { ...message, content: greeting } : message));
       })
-      .catch(() => {});
+      .catch(() => { if (agentId && !controller.signal.aborted) setProfileState("error"); });
     const id = thread.current;
     if (id) {
       apiFetch(base + "/conversations/" + encodeURIComponent(id), { signal: controller.signal })
@@ -121,10 +128,11 @@ const CustomerChat = ({ companyId }: { companyId: string }) => {
       }
       stopPlayback();
     };
-  }, [base, key]);
+  }, [agentId, base, key]);
 
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    const list = messageList.current;
+    if (list) list.scrollTop = list.scrollHeight;
   }, [messages]);
 
   const sendTurn = async (input: string | Blob, decision?: "confirm" | "decline") => {
@@ -141,12 +149,13 @@ const CustomerChat = ({ companyId }: { companyId: string }) => {
         const form = new FormData();
         form.append("audio", await toWave(input), "recording.wav");
         if (thread.current) form.append("conversation_id", thread.current);
+        if (agentId) form.append("agent_id", agentId);
         options.body = form;
       } else {
         options.headers = { "Content-Type": "application/json" };
         options.body = JSON.stringify({
           decision, action_id: decision ? actionId : undefined,
-          message: input, conversation_id: thread.current, synthesize_audio: true,
+          message: input, conversation_id: thread.current, agent_id: agentId, synthesize_audio: true,
         });
       }
       if (!alive.current) return;
@@ -176,7 +185,7 @@ const CustomerChat = ({ companyId }: { companyId: string }) => {
   };
 
   const handleSendTextMessage = () => {
-    if (!textInput.trim() || isLoading || isRecording || restoreFailed) return;
+    if (!textInput.trim() || isLoading || isRecording || restoreFailed || profileState !== "ready") return;
     void sendTurn(textInput.trim());
     setTextInput("");
   };
@@ -227,7 +236,7 @@ const CustomerChat = ({ companyId }: { companyId: string }) => {
               toast({ title: "Voice unavailable", description: error, variant: "destructive" });
             }
           },
-        });
+        }, agentId);
         if (!alive.current) {
           session.cancel();
           mic.getTracks().forEach(track => track.stop());
@@ -353,23 +362,26 @@ const CustomerChat = ({ companyId }: { companyId: string }) => {
     <div className="min-h-screen bg-background">
       <Navigation />
 
-      <div className="pt-16 pb-8">
+      <main className="pt-24 pb-8">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
-          {/* Header */}
-          <div className="text-center mb-8">
-            <h1 className="text-3xl font-bold mb-2">
-              Chat with <span className="gradient-text">Voxaide</span>
-            </h1>
-            <p className="text-muted-foreground">
-              Ask about your company’s documents. Switch between speaking and typing at any time.
-            </p>
-          </div>
+          <header className="mb-6 flex flex-wrap items-end justify-between gap-4">
+            <div className="min-w-0">
+              <Link to="/dashboard" className="mb-3 inline-flex items-center gap-2 text-sm font-medium text-primary hover:underline">
+                <ArrowLeft className="h-4 w-4" /> Back to dashboard
+              </Link>
+              <h1 className="break-words text-3xl font-bold">{agentName ? `Test ${agentName}` : "Test your agent"}</h1>
+              <p className="mt-2 text-sm text-muted-foreground">Type a question or use the microphone. Both modes share the conversation.</p>
+            </div>
+            <Button asChild variant="outline"><Link to="/dashboard?section=agents">Choose an agent</Link></Button>
+          </header>
+          {profileState === "loading" && <p className="mb-4 text-sm text-muted-foreground" role="status">Loading agent settings…</p>}
+          {profileState === "error" && <p className="mb-4 text-sm text-destructive" role="alert">This agent could not be loaded. Choose an active agent from the dashboard.</p>}
 
           {/* Chat Container */}
           <div className="bg-card rounded-2xl shadow-large border border-border overflow-hidden">
             {restoreFailed && <div role="alert" className="p-4">Unable to load your conversation. <button className="underline" onClick={() => location.reload()}>Retry</button> or reset to start over.</div>}
             {/* Messages */}
-            <div className="h-96 overflow-y-auto p-6 space-y-4">
+            <div ref={messageList} role="log" aria-label="Conversation" className="h-[clamp(14rem,42dvh,24rem)] overflow-y-auto p-4 sm:p-6 space-y-4">
               {messages.map((message) => (
                 <div
                   key={message.id}
@@ -427,31 +439,45 @@ const CustomerChat = ({ companyId }: { companyId: string }) => {
                   </div>
                 </div>
               )}
-              <div ref={messagesEndRef} />
             </div>
 
             {/* Controls */}
             <div className="border-t border-border p-4 sm:p-6 space-y-4">
               {actionId && (
-                <div className="flex gap-3 items-center" aria-label="Appointment approval">
-                  <Button disabled={isLoading || isRecording} onClick={() => sendTurn("Confirm", "confirm")}>Confirm appointment change</Button>
-                  <Button variant="outline" disabled={isLoading || isRecording} onClick={() => sendTurn("Decline", "decline")}>Decline</Button>
+                <div className="rounded-lg border border-border bg-muted/40 p-3" aria-label="Appointment approval">
+                  <p className="mb-2 text-sm">Confirming applies the change to your workspace calendar.</p>
+                  <div className="flex flex-wrap gap-2">
+                    <Button disabled={isLoading || isRecording || profileState !== "ready"} onClick={() => sendTurn("Confirm", "confirm")}>Confirm appointment change</Button>
+                    <Button variant="outline" disabled={isLoading || isRecording || profileState !== "ready"} onClick={() => sendTurn("Decline", "decline")}>Decline</Button>
+                  </div>
+                </div>
+              )}
+              {messages.length === 1 && messages[0].id === "opening-greeting" && profileState === "ready" && (
+                <div className="flex flex-wrap items-center gap-2" aria-label="Suggested questions">
+                  {["What services do you offer?", "What are your opening hours?"].map(question => (
+                    <Button key={question} variant="secondary" size="sm" onClick={() => {
+                      setTextInput(question);
+                      questionInput.current?.focus();
+                    }}>{question}</Button>
+                  ))}
                 </div>
               )}
               {/* Text Input Row */}
               <div className="flex gap-2">
                 <input
+                  ref={questionInput}
                   type="text"
-                  placeholder="Type a question (e.g. 'Can I book an appointment tomorrow at 10 AM?')..."
+                  aria-label="Your question"
+                  placeholder="Type a question…"
                   value={textInput}
                   onChange={(e) => setTextInput(e.target.value)}
                   onKeyDown={(e) => e.key === "Enter" && !isLoading && handleSendTextMessage()}
-                  disabled={isLoading || isRecording || restoreFailed}
-                  className="flex-1 bg-background border border-border rounded-lg px-4 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary"
+                  disabled={isLoading || isRecording || restoreFailed || profileState !== "ready"}
+                  className="min-w-0 flex-1 bg-background border border-border rounded-lg px-4 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary"
                 />
                 <Button
                   onClick={handleSendTextMessage}
-                  disabled={isLoading || isRecording || restoreFailed || !textInput.trim()}
+                  disabled={isLoading || isRecording || restoreFailed || profileState !== "ready" || !textInput.trim()}
                   variant="hero"
                   size="sm"
                   className="px-4"
@@ -461,7 +487,7 @@ const CustomerChat = ({ companyId }: { companyId: string }) => {
               </div>
 
               {/* Voice Controls Row */}
-              <div className="flex items-center justify-center space-x-4 pt-1">
+              <div className="flex flex-wrap items-center gap-2 sm:gap-3 pt-1">
                 <Button
                   variant="outline"
                   size="icon"
@@ -476,7 +502,7 @@ const CustomerChat = ({ companyId }: { companyId: string }) => {
                   variant={isRecording ? "destructive" : "outline"}
                   size="lg"
                   onClick={isRecording ? stopRecording : startRecording}
-                  disabled={isLoading || restoreFailed}
+                  disabled={isLoading || restoreFailed || profileState !== "ready"}
                   className="min-w-36"
                 >
                   {isRecording ? (
@@ -487,18 +513,18 @@ const CustomerChat = ({ companyId }: { companyId: string }) => {
                   ) : (
                     <>
                       <Mic className="mr-2 h-5 w-5 text-primary" />
-                      Speak Query
+                      Use microphone
                     </>
                   )}
                 </Button>
 
-                <div className="text-xs text-muted-foreground text-center min-w-28">
+                <div role="status" className="text-xs text-muted-foreground">
                   {isRecording ? (
                     <span className="text-destructive font-medium">Recording voice...</span>
                   ) : isLoading ? (
                     "Processing with AI..."
                   ) : (
-                    "Or speak your query"
+                    "Allow microphone access, then speak and select Stop."
                   )}
                 </div>
               </div>
@@ -517,9 +543,13 @@ const CustomerChat = ({ companyId }: { companyId: string }) => {
             </p>
           </div>
         </div>
-      </div>
+      </main>
     </div>
   );
 };
 
-export default CustomerChat;
+export default function CustomerChat({ companyId }: { companyId: string }) {
+  const [params] = useSearchParams();
+  const agentId = params.get("agent") ?? undefined;
+  return <ChatSession key={agentId ?? ""} companyId={companyId} agentId={agentId} />;
+}

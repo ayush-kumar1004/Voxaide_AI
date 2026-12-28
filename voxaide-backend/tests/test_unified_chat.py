@@ -41,6 +41,24 @@ def workspace(monkeypatch):
     return client, owner, cid, base, other
 
 
+def test_custom_agent_profile_and_test_turn_are_workspace_scoped(workspace, monkeypatch):
+    client, headers, cid, base, other = workspace
+    agent = company_service.create_agent(cid, agent_name="Riverside Concierge", greeting="Welcome to Riverside.")
+    foreign = company_service.create_agent(other, agent_name="Private concierge")
+    profile = client.get(base + "/profile", headers=headers, query_string={"agent_id": agent.agent_id})
+    assert profile.json["agent_name"] == "Riverside Concierge"
+    assert profile.json["greeting"] == "Welcome to Riverside."
+    model = Mock(return_value=LLMResponse(content="Welcome."))
+    monkeypatch.setattr(chat.agent_orchestrator.llm, "generate", model)
+    turn = client.post(base + "/agent/chat", headers=headers, json={"agent_id": agent.agent_id, "message": "Hello"})
+    assert turn.status_code == 200
+    assert "Riverside Concierge" in model.call_args.kwargs["system_instruction"]
+    assert client.get(base + "/profile", headers=headers, query_string={"agent_id": foreign.agent_id}).status_code == 404
+    blocked = client.post(base + "/agent/chat", headers=headers, json={"agent_id": foreign.agent_id, "message": "Hello"})
+    assert blocked.status_code == 400
+    model.assert_called_once()
+
+
 @pytest.mark.parametrize("voice_first", [False, True])
 def test_mixed_turns_with_real_ingestion_and_retrieval(workspace, monkeypatch, voice_first):
     client, headers, cid, base, other = workspace

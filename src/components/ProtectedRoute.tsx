@@ -1,11 +1,12 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Navigate } from "react-router-dom";
+import { Navigate, useLocation } from "react-router-dom";
 import { auth } from "@/firebase";
 import { resolveWorkspace } from "@/services/api";
 
 type Props = { children: ReactNode | ((id: string) => ReactNode); requireAdmin?: boolean };
 
 export default function ProtectedRoute({ children, requireAdmin = false }: Props) {
+  const location = useLocation();
   const workspace = typeof children === "function";
   const [state, setState] = useState<{status: string; uid?: string; id?: string}>({status:"loading"});
   useEffect(() => {
@@ -28,9 +29,9 @@ export default function ProtectedRoute({ children, requireAdmin = false }: Props
     return () => { version++; unsubscribe(); };
   }, [requireAdmin, workspace]);
 
-  if (state.status === "login") return <Navigate to="/login" replace />;
+  if (state.status === "login") return <Navigate to="/login" replace state={{ returnTo: location.pathname + location.search }} />;
   if (state.status === "denied") return <Navigate to="/" replace />;
-  if (state.status === "error") return <main className="p-8">Unable to verify access. <button onClick={() => location.reload()}>Retry</button></main>;
+  if (state.status === "error") return <main className="p-8">Unable to verify access. <button className="underline" onClick={() => window.location.reload()}>Retry</button></main>;
   if (state.status !== "ready") return <main role="status" className="p-8">
     {state.status === "starting" ? "Connecting to your workspace. This can take about a minute after idle." : "Checking access…"}
   </main>;

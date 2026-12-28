@@ -2,6 +2,7 @@ import { LookupForm } from "@/components/BusinessActions";
 import { apiFetch, apiBaseUrl } from "@/services/api";
 import { useState, useEffect, useCallback, useRef } from "react";
 import Navigation from "@/components/Navigation";
+import { Link, useSearchParams } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -40,7 +41,8 @@ import {
   Mic,
   MicOff,
   Zap,
-  Crown
+  Crown,
+  ArrowRight
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 
@@ -104,7 +106,15 @@ interface ChatMessage {
   latency_ms?: number;
 }
 
+const sections = ["overview", "agents", "knowledge", "conversations", "appointments", "widget", "connectors", "test_agent"];
+
+const agentTestPath = (agentId: string) => "/customer-chat?agent=" + encodeURIComponent(agentId);
+
 const Dashboard = ({ companyId }: { companyId: string }) => {
+  const [params, setParams] = useSearchParams();
+  const requestedSection = params.get("section") ?? "overview";
+  const section = sections.includes(requestedSection) ? requestedSection : "overview";
+  const showSection = (value: string) => setParams(value === "overview" ? {} : { section: value });
   // State
   const [documents, setDocuments] = useState<KnowledgeDoc[]>([]);
   const [appointments, setAppointments] = useState<AppointmentItem[]>([]);
@@ -532,7 +542,7 @@ const Dashboard = ({ companyId }: { companyId: string }) => {
       if (res.ok) {
         toast({
           title: "Document Ingested",
-          description: `Indexed ${file.name} (${data.document?.chunk_count ?? 0} vector chunks).`
+          description: `${file.name} is ready to use in test chat.`
         });
         loadDocuments(companyId);
         loadAnalytics(companyId);
@@ -671,147 +681,104 @@ const Dashboard = ({ companyId }: { companyId: string }) => {
     }
   };
 
+  const readyAgents = agents.filter(agent => !agent.status || agent.status === "active");
+  const firstAgent = readyAgents[0];
+  const indexedCount = documents.filter(document => document.status === "indexed").length;
+  const testPath = firstAgent ? agentTestPath(firstAgent.agent_id) : "/customer-chat";
+
   return (
     <div className="min-h-screen bg-background">
       <Navigation />
-
-      <div className="pt-16">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-          {/* Header */}
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-8">
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <h1 className="text-2xl sm:text-3xl font-bold">Company Dashboard</h1>
-                <Badge variant="outline" className="text-xs bg-primary/10 text-primary border-primary/20 flex items-center gap-1 font-semibold">
-                  <Crown className="h-3 w-3" />
-                  {quotaData?.plan_name || "Unavailable"} Plan
-                </Badge>
-              </div>
-              <p className="text-muted-foreground mt-1">Manage your multi-tenant AI voice & knowledge platform</p>
-            </div>
-
-            {/* Phase 3: Quota Meters & Tenant Selector */}
+      <main className="mx-auto max-w-7xl px-4 pb-12 pt-24 sm:px-6 lg:px-8">
+        <header className="mb-6 flex flex-wrap items-end justify-between gap-4">
+          <div>
             <div className="flex flex-wrap items-center gap-3">
-              {/* Quota Indicators */}
-              <div className="hidden md:flex items-center gap-3 bg-muted/40 px-3 py-1.5 rounded-lg border border-border text-xs">
-                <div className="flex items-center gap-1.5" title="Agents deployed under current plan limit">
-                  <Bot className="h-3.5 w-3.5 text-primary" />
-                  <span className="text-muted-foreground">Agents:</span>
-                  <span className="font-semibold text-foreground">
-                    {quotaData?.quotas?.agents_used ?? agents.length} / {quotaData?.quotas?.max_agents ?? 5}
-                  </span>
-                </div>
-                <div className="h-3 w-px bg-border" />
-                <a
-                  href="/pricing"
-                  className="text-primary hover:underline text-[11px] font-semibold flex items-center gap-0.5"
-                >
-                  <Zap className="h-3 w-3" /> Upgrade
-                </a>
-              </div>
-
-              {/* Tenant Selector */}
-              <div className="flex items-center gap-2 bg-muted/60 p-2 rounded-lg border border-border">
-                <Building2 className="h-4 w-4 text-primary" />
-                <span className="text-xs font-semibold text-muted-foreground">Active Tenant:</span>
-                <Input
-                  value={companyId}
-                  readOnly
-                  className="h-8 w-36 text-xs font-mono font-semibold bg-background"
-                  placeholder="company_id"
-                />
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="h-8 px-2"
-                  onClick={() => refreshAll(companyId)}
-                  title="Refresh All Company Data"
-                >
-                  <RefreshCw className={`h-4 w-4 ${isLoadingDocs ? 'animate-spin' : ''}`} />
-                </Button>
-              </div>
+              <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">Workspace dashboard</h1>
+              {quotaData?.plan_name && <Badge variant="secondary">{quotaData.plan_name}</Badge>}
             </div>
+            <p className="mt-2 text-sm text-muted-foreground">Set up your agents and manage customer conversations.</p>
           </div>
+          <div className="flex items-center gap-2">
+            <Button variant="ghost" size="icon" title="Refresh workspace" aria-label="Refresh workspace" onClick={() => refreshAll(companyId)}>
+              <RefreshCw className={`h-4 w-4 ${isLoadingDocs ? "animate-spin" : ""}`} />
+            </Button>
+            <Button asChild><Link to={testPath}><Mic className="mr-2 h-4 w-4" />Test your agent</Link></Button>
+          </div>
+        </header>
+        <Tabs value={section} onValueChange={showSection} className="space-y-6">
+          <TabsList aria-label="Workspace sections" className="grid h-auto w-full grid-cols-2 gap-1 p-1 sm:grid-cols-4 xl:grid-cols-8 [&>button]:min-h-11 [&>button]:whitespace-normal [&>button]:px-1">
+            <TabsTrigger value="overview">Overview</TabsTrigger>
+            <TabsTrigger value="agents">Agents</TabsTrigger>
+            <TabsTrigger value="knowledge">Knowledge</TabsTrigger>
+            <TabsTrigger value="conversations">Inbox</TabsTrigger>
+            <TabsTrigger value="appointments">Appointments</TabsTrigger>
+            <TabsTrigger value="widget">Website widget</TabsTrigger>
+            <TabsTrigger value="connectors">Database</TabsTrigger>
+            <TabsTrigger value="test_agent">Diagnostics</TabsTrigger>
+          </TabsList>
 
-          {/* Stats Cards */}
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-6 mb-8">
-            <Card className="p-6">
-              <div className="flex items-center space-x-4">
-                <div className="p-2.5 bg-primary/10 rounded-lg text-primary">
-                  <FileText className="h-6 w-6" />
+          <TabsContent value="overview">
+            <div className="grid gap-5 lg:grid-cols-[1.55fr_1fr]">
+              <section className="overflow-hidden rounded-2xl border border-border bg-card">
+                <div className="border-b border-border bg-muted/35 px-5 py-5 sm:px-7">
+                  <h2 className="text-xl font-semibold">Get your agent ready</h2>
+                  <p className="mt-1 text-sm text-muted-foreground">Give it the information customers ask for, then try it yourself.</p>
                 </div>
-                <div>
-                  <div className="text-2xl font-bold">{documents.length}</div>
-                  <div className="text-xs text-muted-foreground">Indexed Documents</div>
-                </div>
-              </div>
-            </Card>
-
-            <Card className="p-6">
-              <div className="flex items-center space-x-4">
-                <div className="p-2.5 bg-green-500/10 rounded-lg text-green-600">
-                  <Calendar className="h-6 w-6" />
-                </div>
-                <div>
-                  <div className="text-2xl font-bold">
-                    {analytics?.appointments_scheduled ?? appointments.filter(a => a.status === "scheduled").length}
+                <div className="divide-y divide-border">
+                  <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-5 sm:px-7">
+                    <div className="flex min-w-0 items-start gap-3">
+                      <Bot className="mt-0.5 h-5 w-5 shrink-0 text-primary" />
+                      <div className="min-w-0">
+                        <h3 className="font-semibold">Customize your agent</h3>
+                        <p className="mt-1 break-words text-sm text-muted-foreground">{firstAgent ? `${firstAgent.agent_name} is ready to customize. Set its greeting, voice, and behavior.` : "Choose the greeting, voice, and behavior your customers will hear."}</p>
+                      </div>
+                    </div>
+                    <Button variant="outline" onClick={() => showSection("agents")}>Manage agents</Button>
                   </div>
-                  <div className="text-xs text-muted-foreground">Scheduled Appointments</div>
+                  <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-5 sm:px-7">
+                    <div className="flex items-start gap-3">
+                      <FileText className="mt-0.5 h-5 w-5 shrink-0 text-primary" />
+                      <div>
+                        <h3 className="font-semibold">Add business knowledge</h3>
+                        <p className="mt-1 text-sm text-muted-foreground">{indexedCount ? `${indexedCount} ${indexedCount === 1 ? "document is" : "documents are"} ready for your agent to use.` : "Upload a FAQ, service guide, or price list."}</p>
+                      </div>
+                    </div>
+                    <Button variant="outline" onClick={() => showSection("knowledge")}>{indexedCount ? "View documents" : "Add documents"}</Button>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-5 sm:px-7">
+                    <div className="flex items-start gap-3">
+                      <MessageSquare className="mt-0.5 h-5 w-5 shrink-0 text-primary" />
+                      <div>
+                        <h3 className="font-semibold">Run a test conversation</h3>
+                        <p className="mt-1 text-sm text-muted-foreground">Ask a question from your documents, then try a follow-up by voice.</p>
+                      </div>
+                    </div>
+                    <Button asChild><Link to={testPath}>Open test chat <ArrowRight className="ml-2 h-4 w-4" /></Link></Button>
+                  </div>
                 </div>
-              </div>
-            </Card>
+              </section>
+              <section className="self-start rounded-2xl border border-border bg-card p-5 sm:p-7">
+                <h2 className="text-xl font-semibold">Workspace activity</h2>
+                <dl className="mt-4 grid grid-cols-2 gap-3">
+                  <div className="rounded-xl bg-muted/45 p-4"><dt className="text-sm text-muted-foreground">Active agents</dt><dd className="mt-1 text-2xl font-bold">{readyAgents.length}</dd></div>
+                  <div className="rounded-xl bg-muted/45 p-4"><dt className="text-sm text-muted-foreground">Scheduled appointments</dt><dd className="mt-1 text-2xl font-bold">{analytics?.appointments_scheduled ?? appointments.filter(a => a.status === "scheduled").length}</dd></div>
+                </dl>
+                <div className="mt-5 flex flex-wrap gap-2">
+                  <Button variant="outline" onClick={() => showSection("conversations")}>Open inbox</Button>
+                  <Button variant="outline" onClick={() => showSection("widget")}>Website widget</Button>
+                </div>
+              </section>
+            </div>
+          </TabsContent>
 
-            <Card className="p-6">
-              <div className="flex items-center space-x-4">
-                <div className="p-2.5 bg-blue-500/10 rounded-lg text-blue-600">
-                  <Mic className="h-6 w-6" />
-                </div>
-                <div>
-                  <a href="/customer-chat" className="font-semibold underline underline-offset-4">Test browser voice</a>
-                </div>
-              </div>
-            </Card>
-
-            <Card className="p-6">
-              <div className="flex items-center space-x-4">
-                <div className="p-2.5 bg-accent/10 rounded-lg text-accent">
-                  <BarChart3 className="h-6 w-6" />
-                </div>
-                <div>
-                  <div className="text-2xl font-bold">{analytics?.resolution_rate || "94%"}</div>
-                  <div className="text-xs text-muted-foreground">Resolution Rate ({analytics?.avg_response_time || "1.8s"})</div>
-                </div>
-              </div>
-            </Card>
-          </div>
-
-          {/* Navigation Tabs */}
-          <Tabs defaultValue="agents" className="space-y-6">
-            <TabsList className="grid w-full grid-cols-2 sm:grid-cols-4 xl:grid-cols-8 [&>button]:min-h-11 [&>button]:whitespace-normal [&>button]:px-1 [&>button]:text-xs sm:[&>button]:text-sm h-auto p-1 gap-1">
-              <TabsTrigger value="agents">
-                <Bot className="h-3.5 w-3.5 mr-1" /> Agents
-              </TabsTrigger>
-              <TabsTrigger value="widget">
-                <Code className="h-3.5 w-3.5 mr-1" /> Web Widget
-              </TabsTrigger>
-              <TabsTrigger value="knowledge">Knowledge</TabsTrigger>
-              <TabsTrigger value="connectors">Database</TabsTrigger>
-              <TabsTrigger value="appointments">Appointments</TabsTrigger>
-              <TabsTrigger value="conversations">Inbox</TabsTrigger>
-              <TabsTrigger value="voice">Voice</TabsTrigger>
-              <TabsTrigger value="test_agent" className="text-primary font-semibold">
-                <Sparkles className="h-3.5 w-3.5 mr-1 text-primary" /> Test Agent
-              </TabsTrigger>
-            </TabsList>
-
-            {/* Multi-Agent Studio Tab */}
+            {/* Your agents Tab */}
             <TabsContent value="agents" className="space-y-6">
               <Card className="p-6">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6 pb-6 border-b border-border">
                   <div>
-                    <h2 className="text-xl font-semibold">Multi-Agent Studio</h2>
+                    <h2 className="text-xl font-semibold">Your agents</h2>
                     <p className="text-sm text-muted-foreground mt-1">
-                      Configure department-specific autonomous AI bots for sales, technical support, and scheduling.
+                      Customize each agent and test it with your workspace knowledge.
                     </p>
                   </div>
                 </div>
@@ -830,8 +797,7 @@ const Dashboard = ({ companyId }: { companyId: string }) => {
                               🤖
                             </div>
                             <div>
-                              <div className="font-bold text-foreground">{ag.agent_name}</div>
-                              <div className="text-xs text-muted-foreground font-mono">{ag.agent_id}</div>
+                              <div className="break-words font-bold text-foreground">{ag.agent_name}</div>
                             </div>
                           </div>
                           <Badge variant="secondary" className="bg-emerald-100 text-emerald-800 text-xs">
@@ -858,7 +824,10 @@ const Dashboard = ({ companyId }: { companyId: string }) => {
                         </div>
                       </div>
 
-                      <div className="pt-3 border-t border-border flex justify-end gap-2">
+                      <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3">
+                        {(!ag.status || ag.status === "active") && (
+                          <Button asChild size="sm"><Link to={agentTestPath(ag.agent_id)}>Test agent<span className="sr-only"> {ag.agent_name}</span></Link></Button>
+                        )}
                         <Button variant="outline" size="sm" onClick={() => editAgent(ag)} disabled={isCreatingAgent}>
                           Customize
                         </Button>
@@ -1179,35 +1148,41 @@ const Dashboard = ({ companyId }: { companyId: string }) => {
               <Card className="p-6">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
                   <div>
-                    <h2 className="text-xl font-semibold">Company Knowledge Base</h2>
+                    <h2 className="text-xl font-semibold">Knowledge base</h2>
                     <p className="text-sm text-muted-foreground">
-                      Upload business documents (PDF, TXT, DOCX, CSV) strictly isolated under tenant <code className="text-primary font-mono break-all">{companyId}</code>.
+                      Add FAQs, policies, and service information. Supports PDF, TXT, DOCX, and CSV.
                     </p>
                   </div>
                   <div className="relative">
                     <input
                       ref={fileInputRef}
                       type="file"
+                      aria-label="Choose a knowledge document"
                       accept=".pdf,.txt,.docx,.csv"
                       onChange={handleFileUpload}
                       disabled={isUploading}
-                      className="absolute inset-0 w-full h-full opacity-0 cursor-pointer disabled:cursor-not-allowed"
+                      hidden
                     />
-                    <Button variant="hero" disabled={isUploading}>
+                    <Button variant="hero" onClick={() => fileInputRef.current?.click()} disabled={isUploading}>
                       {isUploading ? (
                         <>
                           <RefreshCw className="mr-2 h-4 w-4 animate-spin" />
-                          Indexing...
+                          Preparing document…
                         </>
                       ) : (
                         <>
                           <Upload className="mr-2 h-4 w-4" />
-                          Upload Document
+                          Upload document
                         </>
                       )}
                     </Button>
                   </div>
                 </div>
+                {indexedCount > 0 && (
+                  <Button asChild variant="outline" size="sm" className="mb-4">
+                    <Link to={testPath}>Ask your agent about these documents</Link>
+                  </Button>
+                )}
 
                 <div className="space-y-3">
                   {documents.length === 0 ? (
@@ -1215,7 +1190,7 @@ const Dashboard = ({ companyId }: { companyId: string }) => {
                       <FileText className="h-10 w-10 text-muted-foreground mx-auto mb-3 opacity-40" />
                       <h3 className="font-medium text-foreground mb-1">No documents indexed yet</h3>
                       <p className="text-sm text-muted-foreground max-w-sm mx-auto mb-4">
-                        Upload FAQs, pricing sheets, product catalogs, or service manuals to enable grounded AI responses.
+                        Start with a short document that answers a question your customers often ask.
                       </p>
                     </div>
                   ) : (
@@ -1230,20 +1205,19 @@ const Dashboard = ({ companyId }: { companyId: string }) => {
                                 {file.file_type}
                               </Badge>
                               <span>•</span>
-                              <span>{file.chunk_count} vector chunks</span>
-                              <span>•</span>
                               <span>Uploaded {formatTimestamp(file.uploaded_at)}</span>
                             </div>
                           </div>
                         </div>
                         <div className="flex items-center space-x-3">
                           <Badge variant="secondary" className="bg-green-100 text-green-700">
-                            {file.status}
+                            {file.status === "indexed" ? "Ready to use" : file.status}
                           </Badge>
                           <Button
                             variant="ghost"
                             size="sm"
                             className="text-destructive hover:bg-destructive/10"
+                            aria-label={`Remove ${file.filename}`}
                             onClick={() => deleteFile(file.id, file.filename)}
                           >
                             <Trash2 className="h-4 w-4" />
@@ -1632,24 +1606,16 @@ const Dashboard = ({ companyId }: { companyId: string }) => {
               </div>
             </TabsContent>
 
-            <TabsContent value="voice">
-              <Card className="space-y-3 p-6">
-                <h2 className="text-xl font-semibold">Browser voice</h2>
-                <p className="text-sm text-muted-foreground">Use your microphone to test your workspace’s knowledge and appointment flow.</p>
-                <Button asChild><a href="/customer-chat">Open Voice Chat</a></Button>
-              </Card>
-            </TabsContent>
-
             {/* 6. Test Agent Playground Tab */}
             <TabsContent value="test_agent" className="space-y-6">
               <Card className="p-6">
                 <div className="flex flex-col sm:flex-row gap-y-2 items-center justify-between mb-4">
                   <div>
                     <h2 className="text-xl font-semibold flex items-center gap-2">
-                      <Bot className="h-5 w-5 text-primary" /> Test Agent Sandbox
+                      <Bot className="h-5 w-5 text-primary" /> Chat diagnostics
                     </h2>
                     <p className="text-sm text-muted-foreground">
-                      Interact live with your multi-tenant assistant for <code className="text-primary font-mono break-all">{companyId}</code>.
+                      Inspect the default agent’s sources, tools, and response time. For a voice or text walkthrough, open <Link className="text-primary underline" to={testPath}>test chat</Link>.
                     </p>
                   </div>
                   <Button variant="ghost" size="sm" disabled={isChatLoading} onClick={() => { chatThread.current = undefined; setActionId(undefined); setChatMessages([]); }}>
@@ -1668,9 +1634,8 @@ const Dashboard = ({ companyId }: { companyId: string }) => {
                   <span className="text-xs text-muted-foreground self-center">Try:</span>
                   {[
                     "What are your business hours?",
-                    "Can I check availability for tomorrow at 11 AM?",
-                    "Book an appointment for John Doe (+15551234567) tomorrow at 11 AM",
-                    "I want to speak with a human support manager"
+                    "What services do you offer?",
+                    "What is your cancellation policy?"
                   ].map((chip, idx) => (
                     <Button
                       key={idx}
@@ -1747,9 +1712,8 @@ const Dashboard = ({ companyId }: { companyId: string }) => {
                 </div>
               </Card>
             </TabsContent>
-          </Tabs>
-        </div>
-      </div>
+        </Tabs>
+      </main>
     </div>
   );
 };

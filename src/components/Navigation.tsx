@@ -1,192 +1,70 @@
+import { useEffect, useState } from "react";
+import { Link, NavLink, useLocation } from "react-router-dom";
+import { Menu, X, Zap } from "lucide-react";
 import { auth } from "@/firebase";
-import { useState, useEffect } from "react";
-import { Link, useLocation } from "react-router-dom";
 import { Button } from "@/components/ui/button";
-import { Menu, X, Mic, Zap, User, LogOut, BarChart3 } from "lucide-react";
 
-const Navigation = () => {
-  const [isOpen, setIsOpen] = useState(false);
-  const [user, setUser] = useState<typeof auth.currentUser>(null);
-  const location = useLocation();
+const publicLinks = [
+  { to: "/how-it-works", label: "How it works" },
+  { to: "/pricing", label: "Pricing" },
+  { to: "/contact", label: "Contact" },
+];
+const workspaceLinks = [
+  { to: "/dashboard", label: "Dashboard" },
+  { to: "/customer-chat", label: "Test agent" },
+  { to: "/profile", label: "Profile" },
+];
+const linkStyle = ({ isActive }: { isActive: boolean }) =>
+  `rounded-md px-3 py-2 text-sm font-medium hover:bg-muted ${isActive ? "text-primary" : "text-muted-foreground"}`;
 
+export default function Navigation() {
+  const [user, setUser] = useState(auth.currentUser);
+  const [open, setOpen] = useState(false);
+  const { pathname } = useLocation();
   useEffect(() => auth.onAuthStateChanged(setUser), []);
+  useEffect(() => setOpen(false), [pathname]);
 
-  const handleLogout = async () => {
+  async function logOut() {
     await auth.signOut();
-    localStorage.removeItem('user');
-    setUser(null);
-    setIsOpen(false);
-  };
+    localStorage.removeItem("user");
+    setOpen(false);
+  }
 
-  const navItems = [
-    { href: "/", label: "Home" },
-    { href: "/how-it-works", label: "How It Works" },
-    { href: "/features", label: "Features" },
-    { href: "/pricing", label: "Pricing" },
-    { href: "/about", label: "About" },
-    { href: "/contact", label: "Contact" },
-  ];
-
-  const isActive = (path: string) => location.pathname === path;
-
+  const links = user ? workspaceLinks : publicLinks;
   return (
-    <nav className="fixed top-0 w-full bg-background/80 backdrop-blur-md border-b border-border z-50">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="flex justify-between items-center h-16">
-          {/* Logo */}
-          <Link to="/" className="flex items-center space-x-2">
-            <div className="relative">
-              <Zap className="h-8 w-8 text-primary" />
-              <Mic className="h-4 w-4 text-accent absolute -bottom-1 -right-1" />
-            </div>
-            <span className="text-xl font-bold gradient-text">Voxaide</span>
-          </Link>
-
-          {/* Desktop Navigation */}
-          <div className="hidden md:flex items-center space-x-8">
-            {navItems.map((item) => (
-              <Link
-                key={item.href}
-                to={item.href}
-                className={`text-sm font-medium transition-colors hover:text-primary ${
-                  isActive(item.href)
-                    ? "text-primary"
-                    : "text-muted-foreground"
-                }`}
-              >
-                {item.label}
-              </Link>
-            ))}
-          </div>
-
-          {/* Auth Buttons / User Menu */}
-          <div className="hidden md:flex items-center space-x-4">
-            {user ? (
-              <>
-                <span className="text-sm text-muted-foreground">
-                  Welcome, {user.displayName || user.email}
-                </span>
-                <Link to="/dashboard">
-                  <Button variant="outline" size="sm" className="font-medium">
-                    <BarChart3 className="h-4 w-4 mr-2 text-primary" />
-                    Dashboard
-                  </Button>
-                </Link>
-                <Link to="/customer-chat">
-                  <Button variant="ghost" size="sm">
-                    <Mic className="h-4 w-4 mr-2 text-accent" />
-                    Live Chat
-                  </Button>
-                </Link>
-                <Link to="/profile">
-                  <Button variant="ghost" size="sm">
-                    <User className="h-4 w-4 mr-2" />
-                    Profile
-                  </Button>
-                </Link>
-                <Button variant="ghost" size="sm" onClick={handleLogout}>
-                  <LogOut className="h-4 w-4 mr-2" />
-                  Logout
-                </Button>
-              </>
-            ) : (
-              <>
-                <Link to="/login">
-                  <Button variant="ghost">Sign In</Button>
-                </Link>
-                <Link to="/signup">
-                  <Button variant="hero" size="default">
-                    Get Started
-                  </Button>
-                </Link>
-              </>
-            )}
-          </div>
-
-          {/* Mobile menu button */}
-          <div className="md:hidden">
-            <Button
-              variant="ghost"
-              size="icon"
-              onClick={() => setIsOpen(!isOpen)}
-            >
-              {isOpen ? <X className="h-6 w-6" /> : <Menu className="h-6 w-6" />}
-            </Button>
-          </div>
+    <nav aria-label="Main navigation" className="fixed inset-x-0 top-0 z-50 border-b border-border bg-background/95 backdrop-blur">
+      <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-2 px-4 sm:px-6 lg:px-8">
+        <Link to="/" className="inline-flex shrink-0 items-center gap-2 font-bold text-foreground">
+          <Zap className="h-6 w-6 text-primary" aria-hidden="true" /> Voxaide
+        </Link>
+        <div className="hidden items-center gap-1 md:flex">
+          {links.map(link => <NavLink key={link.to} to={link.to} className={linkStyle}>{link.label}</NavLink>)}
         </div>
-
-        {/* Mobile Navigation */}
-        {isOpen && (
-          <div className="md:hidden py-4 border-t border-border">
-            <div className="flex flex-col space-y-3">
-              {navItems.map((item) => (
-                <Link
-                  key={item.href}
-                  to={item.href}
-                  className={`text-sm font-medium transition-colors hover:text-primary px-2 py-1 ${
-                    isActive(item.href)
-                      ? "text-primary bg-primary-light rounded-md"
-                      : "text-muted-foreground"
-                  }`}
-                  onClick={() => setIsOpen(false)}
-                >
-                  {item.label}
-                </Link>
-              ))}
-              <div className="flex flex-col space-y-2 pt-4">
-                {user ? (
-                  <>
-                    <div className="px-2 py-1 text-sm text-muted-foreground">
-                      Welcome, {user.displayName || user.email}
-                    </div>
-                    <Link to="/dashboard" onClick={() => setIsOpen(false)}>
-                      <Button variant="outline" className="w-full justify-start font-medium">
-                        <BarChart3 className="h-4 w-4 mr-2 text-primary" />
-                        Dashboard
-                      </Button>
-                    </Link>
-                    <Link to="/customer-chat" onClick={() => setIsOpen(false)}>
-                      <Button variant="ghost" className="w-full justify-start">
-                        <Mic className="h-4 w-4 mr-2 text-accent" />
-                        Live Chat
-                      </Button>
-                    </Link>
-                    <Link to="/profile" onClick={() => setIsOpen(false)}>
-                      <Button variant="ghost" className="w-full justify-start">
-                        <User className="h-4 w-4 mr-2" />
-                        Profile
-                      </Button>
-                    </Link>
-                    <Button 
-                      variant="ghost" 
-                      className="w-full justify-start" 
-                      onClick={handleLogout}
-                    >
-                      <LogOut className="h-4 w-4 mr-2" />
-                      Logout
-                    </Button>
-                  </>
-                ) : (
-                  <>
-                    <Link to="/login" onClick={() => setIsOpen(false)}>
-                      <Button variant="ghost" className="w-full">
-                        Sign In
-                      </Button>
-                    </Link>
-                    <Link to="/signup" onClick={() => setIsOpen(false)}>
-                      <Button variant="hero" className="w-full">
-                        Get Started
-                      </Button>
-                    </Link>
-                  </>
-                )}
-              </div>
-            </div>
-          </div>
-        )}
+        <div className="flex items-center gap-1">
+          {user ? (
+            <>
+              <Button asChild variant="ghost" size="sm" className="md:hidden"><Link to="/dashboard">Dashboard</Link></Button>
+              <Button onClick={() => void logOut()} variant="outline" size="sm" className="hidden md:inline-flex">Sign out</Button>
+            </>
+          ) : (
+            <>
+              <Button asChild variant="ghost" size="sm"><Link to="/login">Sign in</Link></Button>
+              <Button asChild size="sm" className="hidden sm:inline-flex"><Link to="/signup">Create workspace</Link></Button>
+            </>
+          )}
+          <Button variant="ghost" size="icon" className="md:hidden" onClick={() => setOpen(current => !current)}
+            aria-label={open ? "Close menu" : "Open menu"} aria-expanded={open} aria-controls="mobile-navigation">
+            {open ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+          </Button>
+        </div>
       </div>
+      {open && (
+        <div id="mobile-navigation" className="grid gap-1 border-t border-border px-4 py-3 md:hidden">
+          {links.map(link => <NavLink key={link.to} to={link.to} className={linkStyle} onClick={() => setOpen(false)}>{link.label}</NavLink>)}
+          {user ? <Button onClick={() => void logOut()} variant="ghost" className="justify-start">Sign out</Button> :
+            <Button asChild className="mt-2 justify-start"><Link to="/signup" onClick={() => setOpen(false)}>Create workspace</Link></Button>}
+        </div>
+      )}
     </nav>
   );
-};
-
-export default Navigation;
+}

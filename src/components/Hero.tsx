@@ -1,312 +1,79 @@
-import { useState } from "react";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Badge } from "@/components/ui/badge";
-import { 
-  ArrowRight, 
-  Mic, 
-  MicOff, 
-  Bot, 
-  Sparkles, 
-  Volume2, 
-  VolumeX, 
-  Send, 
-  Database, 
-  Zap
-} from "lucide-react";
+import { useEffect, useState } from "react";
+import { ArrowRight, Bot, MessageSquare, Volume2 } from "lucide-react";
 import { Link } from "react-router-dom";
+import { Button } from "@/components/ui/button";
+import { auth } from "@/firebase";
 
-const SAMPLE_QUERIES = [
-  { label: "Check Order", text: "Where is order #ZMT-8492 and when will it arrive?" },
-  { label: "Book Slot", text: "Can I schedule a consultation for tomorrow at 3 PM?" },
-  { label: "Refund Policy", text: "What is your 30-day return and refund policy?" }
+const examples = [
+  { label: "Services", question: "How much does a standard cleaning cost?",
+    answer: "A standard cleaning costs ₹1,500 per visit." },
+  { label: "Opening hours", question: "Are you open on Saturday?",
+    answer: "Yes, the clinic opens at 10 AM on Saturdays." },
+  { label: "Booking", question: "Can I book an appointment?",
+    answer: "I can check availability. What day, time, and service would you like?" },
 ];
 
-const Hero = () => {
-  const [inputText, setInputText] = useState("");
-  const [isProcessing, setIsProcessing] = useState(false);
-  const [isSpeaking, setIsSpeaking] = useState(false);
-  const [isPlayingAudio, setIsPlayingAudio] = useState(false);
-  const [demoResponse, setDemoResponse] = useState<string | null>(
-    "Try a sample order, appointment or refund question. This preview uses fictional data and makes no changes."
-  );
-  const [activeQuery, setActiveQuery] = useState<string | null>(null);
-
-
-  const handleRunDemo = (query: string) => {
-    setActiveQuery(query);
-    setInputText(query);
-    setIsProcessing(true);
-    setDemoResponse(null);
-
-    // Realistic simulation with instantaneous response
-    setTimeout(() => {
-      let reply = "";
-      if (query.toLowerCase().includes("order")) {
-        reply = "Order #ZMT-8492 is currently Out for Delivery with FedEx. Estimated delivery is today by 4:30 PM.";
-      } else if (/schedule|consultation|book|appointment/i.test(query)) {
-        reply = "In this example, tomorrow at 3 PM India time is available. Voxaide asks you to confirm before booking. This preview leaves the calendar unchanged.";
-      } else if (/refund|return/i.test(query)) {
-        reply = "According to our company knowledge base, items returned within 30 days in original condition receive a 100% refund processed within 3 business days.";
-      } else {
-        reply = "Try one of the sample questions, or sign in to test your own company documents.";
-      }
-
-      setDemoResponse(reply);
-      setIsProcessing(false);
-
-
-      // Speak using client-side Web Speech API (zero-cost, instant)
-      if ("speechSynthesis" in window) {
-        window.speechSynthesis.cancel();
-        const utterance = new SpeechSynthesisUtterance(reply);
-        utterance.rate = 1.05;
-        utterance.pitch = 1.0;
-        utterance.onstart = () => setIsPlayingAudio(true);
-        utterance.onend = () => setIsPlayingAudio(false);
-        utterance.onerror = () => setIsPlayingAudio(false);
-        window.speechSynthesis.speak(utterance);
-      }
-    }, 450);
-  };
-
-  const toggleMic = () => {
-    type Recognition = new () => {
-      lang: string;
-      interimResults: boolean;
-      onstart: () => void;
-      onresult: (event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void;
-      onerror: () => void;
-      onend: () => void;
-      start(): void;
-    };
-    const browser = window as Window & { SpeechRecognition?: Recognition; webkitSpeechRecognition?: Recognition };
-    const SpeechRecognition = browser.SpeechRecognition || browser.webkitSpeechRecognition;
-    if (!SpeechRecognition) {
-      setDemoResponse("Microphone unavailable. Type a question or pick a sample below.");
-      return;
-    }
-
-    if (isSpeaking) {
-      setIsSpeaking(false);
-      return;
-    }
-
-    try {
-      const recognition = new SpeechRecognition();
-      recognition.lang = "en-US";
-      recognition.interimResults = false;
-      recognition.onstart = () => setIsSpeaking(true);
-      recognition.onresult = (event) => {
-        const transcript = event.results[0][0].transcript;
-        setIsSpeaking(false);
-        handleRunDemo(transcript);
-      };
-      recognition.onerror = () => { setIsSpeaking(false); setDemoResponse("Please try again or type your question."); };
-      recognition.onend = () => setIsSpeaking(false);
-      recognition.start();
-    } catch {
-      setIsSpeaking(false);
-      setDemoResponse("Microphone unavailable. Type a question or pick a sample below.");
-    }
-  };
-
-  const stopAudio = () => {
-    if ("speechSynthesis" in window) {
-      window.speechSynthesis.cancel();
-      setIsPlayingAudio(false);
-    }
-  };
+export default function Hero() {
+  const [user, setUser] = useState(auth.currentUser);
+  const [selected, setSelected] = useState(0);
+  const example = examples[selected];
+  useEffect(() => auth.onAuthStateChanged(setUser), []);
+  useEffect(() => () => window.speechSynthesis?.cancel(), []);
 
   return (
-    <section className="pt-12 pb-24 bg-gradient-hero relative overflow-hidden">
-      {/* Background Decorative Tech Elements */}
-      <div className="absolute inset-0 bg-grid-pattern opacity-5"></div>
-      <div className="absolute top-1/4 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[600px] h-[600px] bg-primary/10 rounded-full blur-3xl pointer-events-none"></div>
-
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative">
-        <div className="text-center max-w-4xl mx-auto">
-          {/* 2026 Tech Badge */}
-          <div className="inline-flex items-center px-4 py-2 rounded-full bg-primary/10 text-primary border border-primary/20 text-xs sm:text-sm font-semibold mb-6 shadow-soft backdrop-blur-sm">
-            <Sparkles className="h-4 w-4 mr-2 text-primary animate-pulse" />
-            2026 Agentic AI Platform • Autonomous Voice & Omnichannel Support
-          </div>
-
-          {/* Main Heading */}
-          <h1 className="text-4xl sm:text-6xl lg:text-7xl font-extrabold tracking-tight mb-6 leading-[1.1]">
-            Customer Support on <br className="hidden sm:inline" />
-            <span className="gradient-text">Autonomous Voice AI</span>
+    <section className="bg-gradient-hero">
+      <div className="mx-auto grid max-w-7xl items-center gap-10 px-4 pb-14 pt-28 sm:px-6 sm:pb-20 sm:pt-32 lg:grid-cols-[1fr_0.92fr] lg:px-8 lg:pb-24">
+        <div>
+          <h1 className="max-w-[16ch] text-4xl font-extrabold leading-[1.08] tracking-tight sm:text-6xl">
+            Set up a support agent that <span className="text-primary">knows your business</span>
           </h1>
-
-          {/* Subtitle */}
-          <p className="text-lg sm:text-xl text-muted-foreground max-w-3xl mx-auto mb-8 leading-relaxed">
-            Let customers switch between voice and text, get answers from your company documents,
-            and confirm appointments without restarting the conversation.
+          <p className="mt-5 max-w-xl text-base leading-relaxed text-muted-foreground sm:text-lg">
+            Add your FAQs and policies, customize how your agent speaks, and try it with text or your microphone.
           </p>
-
-          {/* Primary Call to Actions */}
-          <div className="flex flex-col sm:flex-row gap-4 justify-center items-center mb-14">
-            <Link to="/signup">
-              <Button size="xl" className="bg-primary hover:bg-primary-hover text-white shadow-glow group px-8">
-                Start 14-Day Free Trial
-                <ArrowRight className="ml-2 h-5 w-5 group-hover:translate-x-1 transition-transform" />
-              </Button>
-            </Link>
-            <Link to="/pricing">
-              <Button variant="outline" size="xl" className="px-8 border-border bg-card/60 backdrop-blur-sm hover:bg-card">
-                View Pricing & Plans
-              </Button>
-            </Link>
+          <div className="mt-7 flex flex-wrap gap-3">
+            <Button asChild size="lg"><Link to={user ? "/dashboard" : "/signup"}>
+              {user ? "Open dashboard" : "Create your workspace"}<ArrowRight className="ml-2 h-4 w-4" />
+            </Link></Button>
+            <Button asChild variant="outline" size="lg">
+              {user ? <Link to="/customer-chat">Test your agent</Link> : <Link to="/login">Sign in to dashboard</Link>}
+            </Button>
           </div>
         </div>
-
-        {/* Interactive Live AI Agent Playground Sandbox */}
-        <div className="max-w-4xl mx-auto">
-          <div className="relative bg-card/90 backdrop-blur-md rounded-2xl shadow-large border border-border p-6 sm:p-8">
-            {/* Top Bar Header */}
-            <div className="flex flex-wrap items-center justify-between gap-4 pb-6 border-b border-border mb-6">
-              <div className="flex items-center space-x-3">
-                <div className="relative">
-                  <div className="w-10 h-10 rounded-xl bg-primary flex items-center justify-center text-white shadow-soft">
-                    <Bot className="h-5 w-5" />
-                  </div>
-                  <span className="absolute -top-1 -right-1 flex h-3 w-3">
-                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-accent opacity-75"></span>
-                    <span className="relative inline-flex rounded-full h-3 w-3 bg-accent"></span>
-                  </span>
-                </div>
-                <div>
-                  <div className="flex items-center space-x-2">
-                    <span className="font-semibold text-foreground">VoxAide Demo Agent</span>
-                    <Badge variant="outline" className="text-[11px] bg-accent/10 text-accent border-accent/20">
-                      Simulation
-                    </Badge>
-                  </div>
-                  <div className="text-xs text-muted-foreground flex items-center gap-2 mt-0.5">
-                    <Database className="h-3 w-3 text-primary" />
-                    <span>Sample data</span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Latency & Status Indicator */}
-              <div className="flex items-center space-x-3">
-                <div className="text-right">
-                  <div className="text-xs font-mono font-bold text-accent flex items-center gap-1 justify-end">
-                    <Zap className="h-3 w-3" />
-                    Voice + text
-                  </div>
-                  <div className="text-[11px] text-muted-foreground">Browser audio</div>
-                </div>
-                {isPlayingAudio && (
-                  <Button variant="ghost" size="sm" onClick={stopAudio} className="h-8 w-8 p-0 text-destructive">
-                    <VolumeX className="h-4 w-4" />
-                  </Button>
-                )}
-              </div>
-            </div>
-
-            {/* Conversation / Response Box */}
-            <div className="min-h-[140px] bg-muted/40 rounded-xl p-5 mb-6 border border-border/50 flex flex-col justify-between">
-              {isProcessing ? (
-                <div className="flex items-center justify-center py-8 space-x-3 text-muted-foreground">
-                  <div className="flex space-x-1">
-                    <span className="w-2.5 h-2.5 bg-primary rounded-full animate-bounce" style={{ animationDelay: '0ms' }}></span>
-                    <span className="w-2.5 h-2.5 bg-primary rounded-full animate-bounce" style={{ animationDelay: '150ms' }}></span>
-                    <span className="w-2.5 h-2.5 bg-primary rounded-full animate-bounce" style={{ animationDelay: '300ms' }}></span>
-                  </div>
-                  <span className="text-sm font-medium">Preparing a sample response...</span>
-                </div>
-              ) : (
-                <>
-                  <div className="text-foreground text-sm sm:text-base leading-relaxed">
-                    {demoResponse}
-                  </div>
-                  {demoResponse && (
-                    <div className="flex items-center justify-between mt-4 pt-3 border-t border-border/40 text-xs text-muted-foreground">
-                      <div className="flex items-center space-x-2">
-                        <span className="inline-block w-2 h-2 rounded-full bg-accent"></span>
-                        <span>Illustrative example</span>
-                      </div>
-                      <button 
-                        onClick={() => {
-                          if ("speechSynthesis" in window) {
-                            window.speechSynthesis.cancel();
-                            window.speechSynthesis.speak(new SpeechSynthesisUtterance(demoResponse));
-                          }
-                        }}
-                        className="text-primary hover:underline flex items-center gap-1 font-medium"
-                      >
-                        <Volume2 className="h-3.5 w-3.5" />
-                        Replay Voice
-                      </button>
-                    </div>
-                  )}
-                </>
-              )}
-            </div>
-
-            {/* Clickable Quick Prompts */}
-            <div className="mb-4">
-              <div className="text-xs font-medium text-muted-foreground mb-2">Try a sample query:</div>
-              <div className="flex flex-wrap gap-2">
-                {SAMPLE_QUERIES.map((q, idx) => (
-                  <button
-                    key={idx}
-                    onClick={() => handleRunDemo(q.text)}
-                    className={`text-xs px-3 py-1.5 rounded-lg border transition-all ${
-                      activeQuery === q.text 
-                        ? "bg-primary text-white border-primary" 
-                        : "bg-background hover:bg-muted text-muted-foreground border-border hover:text-foreground"
-                    }`}
-                  >
-                    {q.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Input Bar */}
-            <div className="flex items-center space-x-2">
-              <div className="relative flex-1">
-                <Input
-                  value={inputText}
-                  onChange={(e) => setInputText(e.target.value)}
-                  onKeyDown={(e) => e.key === "Enter" && inputText.trim() && handleRunDemo(inputText)}
-                  placeholder="Type or speak a question (e.g. 'Track order #ZMT-8492')..."
-                  className="pr-10 bg-background"
-                />
-              </div>
-              <Button
-                type="button"
-                variant={isSpeaking ? "destructive" : "outline"}
-                size="icon"
-                onClick={toggleMic}
-                title="Click to speak"
-                className="shrink-0"
-              >
-                {isSpeaking ? <MicOff className="h-4 w-4 animate-pulse" /> : <Mic className="h-4 w-4 text-primary" />}
-              </Button>
-              <Button
-                type="button"
-                size="icon"
-                onClick={() => inputText.trim() && handleRunDemo(inputText)}
-                disabled={!inputText.trim() || isProcessing}
-                className="shrink-0 bg-primary hover:bg-primary-hover text-white"
-              >
-                <Send className="h-4 w-4" />
-              </Button>
+        <div className="overflow-hidden rounded-2xl border border-border bg-card shadow-large">
+          <div className="flex items-center gap-3 border-b border-border px-5 py-4 sm:px-6">
+            <span className="rounded-xl bg-primary/10 p-2.5 text-primary"><Bot className="h-5 w-5" /></span>
+            <div>
+              <h2 className="font-semibold">Sample clinic conversation</h2>
+              <p className="text-xs text-muted-foreground">Fictional clinic. Pick a question to preview a reply.</p>
             </div>
           </div>
-
-          <div className="mt-6 text-center text-sm text-muted-foreground">
-            Try your own documents and appointments in the{" "}
-            <Link className="font-semibold text-primary underline underline-offset-4" to="/dashboard">company dashboard</Link>.
+          <div className="space-y-5 p-5 sm:p-6">
+            <div className="flex flex-wrap gap-2" aria-label="Sample questions">
+              {examples.map((item, index) => (
+                <Button key={item.label} variant={selected === index ? "secondary" : "outline"} size="sm"
+                  aria-pressed={selected === index} onClick={() => {
+                    window.speechSynthesis?.cancel();
+                    setSelected(index);
+                  }}>
+                  {item.label}
+                </Button>
+              ))}
+            </div>
+            <div role="status" className="space-y-3">
+              <p className="ml-auto max-w-[90%] rounded-2xl rounded-br-sm bg-primary px-4 py-3 text-sm text-primary-foreground">{example.question}</p>
+              <p className="flex max-w-[94%] items-start gap-2 rounded-2xl rounded-bl-sm bg-muted px-4 py-3 text-sm">
+                <MessageSquare className="mt-0.5 h-4 w-4 shrink-0 text-primary" />{example.answer}
+              </p>
+            </div>
+            {"speechSynthesis" in window && (
+              <Button variant="ghost" size="sm" onClick={() => {
+                window.speechSynthesis.cancel();
+                window.speechSynthesis.speak(new SpeechSynthesisUtterance(example.answer));
+              }}><Volume2 className="mr-2 h-4 w-4" /> Hear sample reply</Button>
+            )}
           </div>
         </div>
       </div>
     </section>
   );
-};
-
-export default Hero;
+}

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card } from "@/components/ui/card";
@@ -19,6 +19,9 @@ const Login = () => {
   const [isLoading, setIsLoading] = useState(false);
   const { toast } = useToast();
   const navigate = useNavigate();
+  const requested = useLocation().state?.returnTo;
+  const destination = typeof requested === "string" && /^\/(dashboard|customer-chat|profile|super-admin)(\?|$)/.test(requested)
+    ? requested : "/dashboard";
 
   useEffect(() => {
     void startBackend().catch(() => {});
@@ -39,7 +42,7 @@ const Login = () => {
       });
 
       // ✅ Redirect to dashboard
-      navigate("/dashboard", { replace: true });
+      navigate(destination, { replace: true });
 
     } catch (error) {
       console.error("Login error:", error);
@@ -96,7 +99,7 @@ const Login = () => {
       description: `Welcome, ${user.displayName}`
     });
 
-    navigate("/dashboard");
+    navigate(destination, { replace: true });
   } catch (error) {
     toast({
       title: "Google Login Failed",
@@ -118,7 +121,7 @@ const handleGitHubLogin = async () => {
       description: `Welcome, ${user.displayName}`
     });
 
-    navigate("/dashboard");
+    navigate(destination, { replace: true });
   } catch (error) {
     toast({
       title: "GitHub Login Failed",

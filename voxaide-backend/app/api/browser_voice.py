@@ -82,12 +82,20 @@ def install_browser_voice(app, origins):
             if type(rate) is not int or not 8000 <= rate <= 48000:
                 send("error", error="Unsupported microphone sample rate.")
                 return
+            agent_id = hello.get("agent_id")
+            selected = None
+            if agent_id is not None:
+                try:
+                    selected = chat.selected_chat_agent(company_id, agent_id)
+                except chat.InvalidTurn as error:
+                    send("error", error=str(error))
+                    return
             send("ready")
             live = open_live_transcription(rate)
             voice_model = None
             if not app.config["TESTING"]:
                 try:
-                    voice_model = company_service.get_agent(company_id).voice_model
+                    voice_model = (selected or company_service.get_agent(company_id)).voice_model
                     chunks = workspace_chunks(company_id)
                     candidates = price_facts(chunks) if thread_id is None else exclusion_facts(chunks)
                     for item in islice(candidates, 2):
@@ -153,7 +161,7 @@ def install_browser_voice(app, origins):
             transcribed = monotonic()
             send("transcript", text=message)
             try:
-                result = chat.answer_turn(company_id, message, language, True, thread_id, None,
+                result = chat.answer_turn(company_id, message, language, True, thread_id, agent_id,
                                           voice_fact=fact, voice_chunks=chunks)
             except chat.InvalidTurn as error:
                 send("error", error=str(error))

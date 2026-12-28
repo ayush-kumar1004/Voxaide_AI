@@ -21,7 +21,7 @@ type VoiceCallbacks = {
 };
 
 export async function openVoiceStream(base: string, mic: MediaStream, thread: string | null,
-                                      callbacks: VoiceCallbacks): Promise<VoiceSession> {
+                                      callbacks: VoiceCallbacks, agentId?: string): Promise<VoiceSession> {
   const user = auth.currentUser;
   if (!user || !window.AudioWorkletNode) throw new Error("Microphone streaming unavailable");
   const context = new AudioContext({ sampleRate: 16000 });
@@ -62,7 +62,7 @@ export async function openVoiceStream(base: string, mic: MediaStream, thread: st
       };
       timer = window.setTimeout(() => finish(null, "Voice connection timed out"), 3500);
       connection.onopen = () => connection.send(JSON.stringify({
-        token, rate: context.sampleRate, conversation_id: thread,
+        token, rate: context.sampleRate, conversation_id: thread, agent_id: agentId,
       }));
       connection.onmessage = ({ data }) => {
         const message = JSON.parse(data);

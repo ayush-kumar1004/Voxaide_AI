@@ -32,6 +32,7 @@ from app.providers.base import LLMResponse
 ])
 def test_streamed_voice_and_retrieval(monkeypatch, language, spoken, expected):
     cid = company_service.create_company(name="Voice lab", owner_user_id="voice-owner").id
+    agent = company_service.create_agent(cid, agent_name="Warranty desk")
     kb = chat.agent_orchestrator.knowledge_svc
     kb.ingest_document(cid, "x1.txt", b"X1 warranty is 6 months. " + "X1 की वारंटी छह महीने है।".encode())
     kb.ingest_document(cid, "x10.txt", b"X10 warranty is 18 months.")
@@ -41,7 +42,8 @@ def test_streamed_voice_and_retrieval(monkeypatch, language, spoken, expected):
             {"text": json.dumps({"transcript": spoken, "language": language})},
         ]},
     }]}))
-    monkeypatch.setattr(chat.agent_orchestrator.llm, "generate", Mock(side_effect=RuntimeError()))
+    generate = Mock(side_effect=RuntimeError())
+    monkeypatch.setattr(chat.agent_orchestrator.llm, "generate", generate)
     speech = Mock(return_value="/static/audio/fixture.mp3")
     monkeypatch.setattr(chat.audio_service, "queue_playback", speech)
     server = make_server("127.0.0.1", 0, app, threaded=True)
@@ -59,7 +61,7 @@ def test_streamed_voice_and_retrieval(monkeypatch, language, spoken, expected):
                 foreign.close()
         socket = Client.connect(url, headers=headers)
         try:
-            socket.send(json.dumps({"token": "fixture:voice-owner", "rate": 16000}))
+            socket.send(json.dumps({"token": "fixture:voice-owner", "rate": 16000, "agent_id": agent.agent_id}))
             assert json.loads(socket.receive(timeout=5))["type"] == "ready"
             for _ in range(4):
                 socket.send(b"\x80\x01\x80\xfe" * 200)
@@ -72,6 +74,7 @@ def test_streamed_voice_and_retrieval(monkeypatch, language, spoken, expected):
             assert reply["type"] == "reply" and reply["channel"] == "web_voice"
             assert reply["sources"][0]["document_name"] == "x1.txt"
             assert expected in reply["response"] and "18 months" not in reply["response"]
+            assert "Warranty desk" in generate.call_args.kwargs["system_instruction"]
             assert json.loads(socket.receive(timeout=5))["type"] == "audio"
             assert speech.call_args.kwargs["lang_code"] == language.split("-")[0]
             print(f"VOICE {language}: transcript {(transcribed-start)*1000:.1f} ms, reply {(answered-start)*1000:.1f} ms")

@@ -40,8 +40,12 @@ def public_agent_profile(agent):
 @require_auth
 @require_company_access()
 def chat_profile(company_id):
-    from app.services.company_service import company_service
-    return jsonify(public_agent_profile(company_service.get_agent(company_id)))
+    from app.api.chat import InvalidTurn, selected_chat_agent
+    try:
+        agent = selected_chat_agent(company_id, request.args.get("agent_id"))
+    except InvalidTurn as exc:
+        return jsonify(error=str(exc)), 404
+    return jsonify(agent_name=agent.agent_name, **public_agent_profile(agent))
 
 
 @agent_bp.get("/public/<company_id>/profile")

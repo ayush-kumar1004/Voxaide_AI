@@ -1,15 +1,19 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Navigation from "@/components/Navigation";
 import Hero from "@/components/Hero";
 import HowItWorks from "@/components/HowItWorks";
 import Features from "@/components/Features";
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
-import { ArrowRight, Mic, BookOpen, CalendarCheck, Calculator, TrendingUp, Clock, DollarSign, Sparkles } from "lucide-react";
-import { Link } from "react-router-dom";
+import { ArrowRight, Mic, BookOpen, CalendarCheck, Calculator, TrendingUp, Clock, DollarSign } from "lucide-react";
+import { Link, useLocation } from "react-router-dom";
 
 const Home = () => {
   const [monthlyCalls, setMonthlyCalls] = useState<number[]>([2500]);
+  const { pathname } = useLocation();
+  useEffect(() => {
+    if (pathname === "/how-it-works") document.getElementById("how-it-works")?.scrollIntoView();
+  }, [pathname]);
 
   const calls = monthlyCalls[0];
   const humanCost = Math.round(calls * 4.5); // Approx $4.50 per human support call
@@ -152,28 +156,20 @@ const Home = () => {
       {/* CTA Section */}
       <section className="py-24 bg-gradient-hero border-t border-border">
         <div className="max-w-4xl mx-auto text-center px-4 sm:px-6 lg:px-8">
-          <div className="inline-flex items-center px-3 py-1 rounded-full bg-primary/10 text-primary text-xs font-semibold mb-4">
-            <Sparkles className="h-3.5 w-3.5 mr-1.5" />
-            Zero Setup Fee • 14-Day Free Trial
-          </div>
           <h2 className="text-3xl sm:text-5xl font-extrabold tracking-tight mb-6">
-            Ready to Automate Your Voice Support?
+            Ready to set up your agent?
           </h2>
           <p className="text-lg sm:text-xl text-muted-foreground mb-8 max-w-2xl mx-auto leading-relaxed">
-            Connect your PostgreSQL database, upload your company documents, and deploy your first voice agent in minutes.
+            Open your dashboard to customize your agent, add your business knowledge, and try a conversation.
           </p>
           <div className="flex flex-col sm:flex-row gap-4 justify-center">
-            <Link to="/signup">
-              <Button size="xl" className="bg-primary hover:bg-primary-hover text-white shadow-glow group">
-                Create Free Account
+            <Button asChild size="xl">
+              <Link to="/dashboard">
+                Open dashboard
                 <ArrowRight className="ml-2 h-5 w-5 group-hover:translate-x-1 transition-transform" />
-              </Button>
-            </Link>
-            <Link to="/pricing">
-              <Button variant="outline" size="xl" className="border-border bg-card/60 backdrop-blur-sm">
-                Explore Pricing Plans
-              </Button>
-            </Link>
+              </Link>
+            </Button>
+            <Button asChild variant="outline" size="xl"><Link to="/signup">Create workspace</Link></Button>
           </div>
         </div>
       </section>
@@ -187,7 +183,7 @@ const Home = () => {
                 <span className="text-2xl font-extrabold gradient-text">Voxaide</span>
               </div>
               <p className="text-muted-foreground text-sm leading-relaxed">
-                Autonomous voice & omnichannel customer service platform for modern enterprises. Sub-300ms latency, PostgreSQL connected, 24/7 available.
+                Voice and text support that answers from your business knowledge.
               </p>
             </div>
             <div>
@@ -195,13 +191,13 @@ const Home = () => {
               <ul className="space-y-2.5 text-sm text-muted-foreground">
                 <li><Link to="/features" className="hover:text-primary transition-colors">Features</Link></li>
                 <li><Link to="/pricing" className="hover:text-primary transition-colors">Pricing & Plans</Link></li>
-                <li><Link to="/customer-chat" className="hover:text-primary transition-colors">Customer Chat Demo</Link></li>
+                <li><Link to="/customer-chat" className="hover:text-primary transition-colors">Test your agent</Link></li>
               </ul>
             </div>
             <div>
               <h4 className="font-semibold mb-4 text-foreground text-sm">Platform</h4>
               <ul className="space-y-2.5 text-sm text-muted-foreground">
-                <li><Link to="/dashboard" className="hover:text-primary transition-colors">Tenant Dashboard</Link></li>
+                <li><Link to="/dashboard" className="hover:text-primary transition-colors">Workspace dashboard</Link></li>
                 <li><Link to="/about" className="hover:text-primary transition-colors">About Us</Link></li>
                 <li><Link to="/contact" className="hover:text-primary transition-colors">Contact Sales</Link></li>
               </ul>
