@@ -5,6 +5,7 @@ test("dashboard navigation fits phone, tablet and desktop", async ({page}) => {
   const cancellations: unknown[] = [];
   const companyId = "cmp_1234567890abcdef1234567890abcdef";
   let workspaceAttempts = 0;
+  let readinessAttempts = 0;
   const version = "2026-12-20T00:00:00+00:00";
   page.on("pageerror", err => errors.push(err.message));
   await page.route("**/*", route => {
@@ -18,8 +19,16 @@ test("dashboard navigation fits phone, tablet and desktop", async ({page}) => {
         export const app = {}, db = {}, googleProvider = {}, githubProvider = {};
       `
     });
+    if (url.pathname === "/ready") {
+      expect(route.request().headers().authorization).toBeUndefined();
+      readinessAttempts++;
+      return readinessAttempts === 1
+        ? route.fulfill({contentType: "text/html", body: "<h1>Starting service</h1>"})
+        : route.fulfill({json:{status:"ready"}});
+    }
     if (!url.pathname.startsWith("/api/")) return route.continue();
     if (url.pathname.endsWith("/workspace")) {
+      expect(readinessAttempts).toBeGreaterThan(1);
       workspaceAttempts++;
       return workspaceAttempts === 1
         ? route.fulfill({status: 502})

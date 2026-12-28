@@ -19,9 +19,11 @@ test("type, record real browser audio, restore, follow up and reset", async ({ p
         export const app = {}, db = {}, googleProvider = {}, githubProvider = {};
       ` });
     }
+    if (url.pathname === "/ready") return route.fulfill({json:{status:"ready"}});
     if (!url.pathname.startsWith("/api/")) return route.continue();
     expect(req.headers().authorization).toBe("Bearer fixture");
     if (url.pathname.endsWith("/workspace")) return route.fulfill({json:{company_id:"demo_company"}});
+    if (url.pathname.endsWith("/profile")) return route.fulfill({json:{greeting:"Hello", speech_rate:1}});
     if (url.pathname.endsWith("/conversations/" + id)) {
       if (req.method() === "DELETE") closed = true;
       return route.fulfill({json:{messages:turns}});
@@ -102,6 +104,7 @@ test("dashboard exact lookup with intercepted requests", async ({page}) => {
       export const auth = {currentUser, onIdTokenChanged:observe, onAuthStateChanged:observe};
       export const app = {}, db = {}, googleProvider = {}, githubProvider = {};
     `});
+    if (path === "/ready") return route.fulfill({json:{status:"ready"}});
     if (!path.startsWith("/api/")) return route.continue();
     if (path.endsWith("/workspace")) return route.fulfill({json:{company_id:"demo_company"}});
     if (path.endsWith("/connectors/postgres")) return route.fulfill({json:{
@@ -136,6 +139,7 @@ test("streams microphone frames before stop and displays transcript before audio
         export const app={},db={},googleProvider={},githubProvider={};
       `,
     });
+    if (url.pathname === "/ready") return route.fulfill({json:{status:"ready"}});
     if (url.pathname.endsWith("/workspace")) return route.fulfill({json:{company_id:"demo_company"}});
     if (url.pathname.endsWith("/agent/chat")) {
       postedAudio = true;

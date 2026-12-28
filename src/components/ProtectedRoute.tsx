@@ -13,7 +13,7 @@ export default function ProtectedRoute({ children, requireAdmin = false }: Props
     const unsubscribe = auth.onIdTokenChanged(async user => {
       const current = ++version;
       if (!user) return setState({status:"login"});
-      setState(previous => previous.uid === user.uid ? previous : {status:"loading"});
+      setState(previous => previous.uid === user.uid ? previous : {status:workspace ? "starting" : "loading"});
       try {
         if (requireAdmin && (await user.getIdTokenResult()).claims.admin !== true) {
           if (version === current) setState({status:"denied"});
@@ -31,6 +31,8 @@ export default function ProtectedRoute({ children, requireAdmin = false }: Props
   if (state.status === "login") return <Navigate to="/login" replace />;
   if (state.status === "denied") return <Navigate to="/" replace />;
   if (state.status === "error") return <main className="p-8">Unable to verify access. <button onClick={() => location.reload()}>Retry</button></main>;
-  if (state.status !== "ready") return <main className="p-8">Checking access…</main>;
+  if (state.status !== "ready") return <main role="status" className="p-8">
+    {state.status === "starting" ? "Connecting to your workspace. This can take about a minute after idle." : "Checking access…"}
+  </main>;
   return <div key={state.uid}>{typeof children === "function" ? children(state.id!) : children}</div>;
 }

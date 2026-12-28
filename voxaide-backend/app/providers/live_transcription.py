@@ -13,6 +13,7 @@ import aiohttp
 from app.core.logging import logger
 
 MODEL = "gemini-transcribe-live-1"
+FINAL_TRANSCRIPT_WAIT = 0.55
 ENDPOINT = ("wss://generativelanguage.googleapis.com/ws/"
             "google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent")
 
@@ -49,7 +50,10 @@ class LiveTranscription:
                 self.frames.put_nowait(None)
             except Full:
                 self.close()
-            self.finished.wait(timeout=1.4)
+            # Bound the extra delay before batch recognition when Live stalls.
+            if not self.cancelled.is_set() and not self.finished.wait(timeout=FINAL_TRANSCRIPT_WAIT):
+                self.close()
+                return None
         return self.result
 
     def close(self):

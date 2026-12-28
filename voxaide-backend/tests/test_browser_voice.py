@@ -156,6 +156,19 @@ def test_recognition_does_not_retry_quota_errors(monkeypatch):
     invoke.assert_called_once()
 
 
+def test_stalled_live_transcript_hands_off_to_batch_without_using_preview(monkeypatch):
+    monkeypatch.setattr(live_transcription, "Thread", Mock())
+    recognition = live_transcription.LiveTranscription("fixture", 16000)
+    recognition.preview = "Appointment on Tuesday"
+    wait = Mock(return_value=False)
+    monkeypatch.setattr(recognition.finished, "wait", wait)
+
+    assert recognition.finish() is None
+    assert recognition.cancelled.is_set()
+    assert recognition.frames.get_nowait() is None
+    assert wait.call_args.kwargs["timeout"] < 0.6
+
+
 def test_empty_workspace_does_not_embed_question(monkeypatch, tmp_path):
     from app.providers.chroma_vector_store import ChromaVectorStore
 

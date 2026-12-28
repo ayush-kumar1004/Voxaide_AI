@@ -7,6 +7,7 @@ import { Eye, EyeOff, Mail, Lock, Zap, Mic } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { signInWithPopup, signInWithEmailAndPassword, sendPasswordResetEmail } from "firebase/auth";
 import { auth, googleProvider, githubProvider } from "@/firebase"; // Adjust the path if needed
+import { startBackend } from "@/services/api";
 
 
 const Login = () => {
@@ -22,6 +23,7 @@ const Login = () => {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsLoading(true);
+    void startBackend().catch(() => {});
 
     try {
       // ✅ Sign in with Firebase SDK directly
@@ -79,6 +81,7 @@ const Login = () => {
     }
   };
   const handleGoogleLogin = async () => {
+  void startBackend().catch(() => {});
   try {
     const result = await signInWithPopup(auth, googleProvider);
     const user = result.user;
@@ -100,6 +103,7 @@ const Login = () => {
 };
 
 const handleGitHubLogin = async () => {
+  void startBackend().catch(() => {});
   try {
     const result = await signInWithPopup(auth, githubProvider);
     const user = result.user;
