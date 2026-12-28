@@ -30,9 +30,11 @@ def install_browser_voice(app, origins):
     app.config["SOCK_SERVER_OPTIONS"] = {"max_message_size": 65536, "ping_interval": 25}
     sock = Sock(app)
 
-    def workspace_chunks(company_id):
+    def workspace_chunks(company_id, *, recover=False):
         try:
-            return knowledge_service.vector_store.small_workspace_chunks(company_id)
+            if recover:
+                return knowledge_service.compact_voice_evidence(company_id)
+            return knowledge_service.vector_store.small_workspace_chunks(company_id) or ()
         except Exception as error:
             logger.warning("Could not prepare voice price facts", failure=type(error).__name__)
             return ()
@@ -126,7 +128,7 @@ def install_browser_voice(app, origins):
                 wav.writeframes(pcm)
             stopped = monotonic()
             try:
-                chunks = workspace_chunks(company_id)
+                chunks = workspace_chunks(company_id, recover=True)
                 facts = price_facts(chunks) if thread_id is None else ()
                 final = live.finish() if live else None
                 if live:

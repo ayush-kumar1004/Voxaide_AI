@@ -180,6 +180,32 @@ def test_empty_workspace_does_not_embed_question(monkeypatch, tmp_path):
     embed.assert_not_called()
 
 
+def test_cold_compact_evidence_uses_only_the_authorized_tenant(monkeypatch):
+    from app.services import knowledge_service as knowledge
+
+    vector_store = Mock()
+    vector_store.small_workspace_chunks.return_value = []
+    db = Mock()
+    collection = db.collection.return_value
+    query = collection.where.return_value.limit.return_value
+    fixture = {"company_id": "voice-lab", "filename": "policy.txt", "status": "indexed",
+               "chunk_count": 1, "chunks_payload": [{"id": "part", "text": "Saturday hours are 10 to 4."}]}
+    query.get.return_value = [
+        SimpleNamespace(id="foreign", to_dict=lambda: {**fixture, "company_id": "other"}),
+        SimpleNamespace(id="allowed", to_dict=lambda: fixture),
+    ]
+    monkeypatch.setattr(knowledge, "get_firestore_client", lambda: db)
+    service = knowledge.KnowledgeService(vector_store=vector_store)
+    assert service.compact_voice_evidence("voice-lab") == [{
+        "content": "Saturday hours are 10 to 4.", "document_name": "policy.txt",
+        "document_id": "allowed", "chunk_id": "part",
+    }]
+    collection.where.assert_called_once_with("company_id", "==", "voice-lab")
+    vector_store.add_documents.assert_not_called()
+    query.get.return_value *= 3
+    assert service.compact_voice_evidence("voice-lab") == ()
+
+
 def test_recognition_trims_padding_and_keeps_speech():
     original = io.BytesIO()
     signal = b"\x00\x04" * 16000

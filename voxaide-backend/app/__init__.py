@@ -2,6 +2,7 @@ import os
 import json
 from datetime import datetime
 from pathlib import Path
+from threading import Lock, Thread
 from flask import Flask, Response, g, request, jsonify, send_from_directory
 from flask_cors import CORS
 from app.core.release import frontend_origins, ready
@@ -38,18 +39,29 @@ def create_app():
                 response.headers["Access-Control-Allow-Methods"] = "POST, GET, OPTIONS"
         return response
 
-    @app.get("/ready")
-    def readiness():
-        from app.services.appointment_service import appointment_service
+    index_warm_lock = Lock()
+    index_warming_started = False
+
+    def warm_knowledge_index():
         from app.services.knowledge_service import knowledge_service
-        calendar = appointment_service.calendar
-        if not ready(db) or (calendar is not None and not calendar.ready()):
-            return jsonify(status="unavailable"), 503
         try:
-            # Open the embedded index in the serving worker before accepting traffic.
             knowledge_service.vector_store.open_index()
         except Exception as exc:
-            logger.warning("Knowledge index unavailable during readiness", failure=type(exc).__name__)
+            logger.warning("Knowledge index warmup failed", failure=type(exc).__name__)
+
+    @app.get("/ready")
+    def readiness():
+        nonlocal index_warming_started
+        from app.services.appointment_service import appointment_service
+        # Start opening the index after the worker forks, alongside core readiness.
+        # Knowledge requests can still open it on demand via the index lock.
+        if not app.config["TESTING"]:
+            with index_warm_lock:
+                if not index_warming_started:
+                    index_warming_started = True
+                    Thread(target=warm_knowledge_index, daemon=True).start()
+        calendar = appointment_service.calendar
+        if not ready(db) or (calendar is not None and not calendar.ready()):
             return jsonify(status="unavailable"), 503
         return jsonify(status="ready")
 

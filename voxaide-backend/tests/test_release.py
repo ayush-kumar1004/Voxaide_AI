@@ -20,16 +20,24 @@ def test_readiness(monkeypatch):
     assert not release.ready(db)
 
 
-def test_readiness_opens_local_index_before_serving(monkeypatch):
+def test_readiness_warms_index_once_without_waiting(monkeypatch):
     from app.services.knowledge_service import knowledge_service
 
-    monkeypatch.setattr("app.ready", lambda db: True)
-    open_index = Mock(side_effect=[RuntimeError("index unavailable"), None])
+    ready = Mock(side_effect=[False, True])
+    monkeypatch.setattr("app.ready", ready)
+    worker = Mock()
+    monkeypatch.setattr("app.Thread", worker)
+    open_index = Mock()
     monkeypatch.setattr(knowledge_service.vector_store, "open_index", open_index)
-    client = app.test_client()
+    instance = create_app()
+    instance.config["TESTING"] = False
+    client = instance.test_client()
     assert client.get("/ready").status_code == 503
     assert client.get("/ready").status_code == 200
-    assert open_index.call_count == 2
+    worker.return_value.start.assert_called_once()
+    open_index.assert_not_called()
+    worker.call_args.kwargs["target"]()
+    open_index.assert_called_once()
 
 
 def test_origin_policy(monkeypatch, tmp_path):
@@ -114,6 +122,27 @@ def test_staging_model_and_fallback(monkeypatch):
     assert provider.GeminiProvider().model_name == "gemini-3.1-flash-lite"
     result = provider_generate(provider.GeminiProvider("old-model"), "test")
     assert result.content == "OK" and calls.call_args.args[1] == "gemini-3.1-flash-lite"
+
+
+def test_voice_generation_prefers_flash_lite_and_uses_a_compatible_fallback(monkeypatch):
+    from app.providers import gemini_provider as provider
+
+    response = {"candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": "OK"}]}}]}
+    calls = []
+
+    def invoke(key, model, operation, payload):
+        calls.append((model, payload["generationConfig"]))
+        if len(calls) == 1:
+            raise provider.ProviderError(503)
+        return response
+
+    monkeypatch.setattr(provider, "invoke", invoke)
+    gemini = provider.GeminiProvider("gemini-2.5-flash", api_key="fixture")
+    assert provider_generate(gemini, "Question", low_latency=True).content == "OK"
+    assert calls == [
+        ("gemini-3.1-flash-lite", {"temperature": 0.3, "thinkingConfig": {"thinkingLevel": "MINIMAL"}}),
+        ("gemini-2.5-flash", {"temperature": 0.3, "thinkingConfig": {"thinkingBudget": 0}}),
+    ]
 
 
 def test_custom_domain_cors(monkeypatch, tmp_path):

@@ -91,10 +91,10 @@ class ChromaVectorStore(VectorStore):
         return score(query, text)
 
     def small_workspace_chunks(self, company_id):
-        """Return evidence only when the entire cached workspace is small."""
+        """Return all compact evidence, or None when the index must rank it."""
         rows = self.collection.get(where={"company_id": company_id}, limit=5, include=["documents", "metadatas"])
         if len(rows["ids"]) >= 5 or sum(len(text) for text in rows["documents"]) > 6000:
-            return []
+            return None
         return [
             {"content": text, "document_name": meta.get("document_name", "Document"),
              "document_id": meta["document_id"], "chunk_id": chunk_id}

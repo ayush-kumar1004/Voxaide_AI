@@ -30,7 +30,7 @@ def build_system_prompt(
     if retrieved_knowledge:
         chunk_texts = []
         for i, chunk in enumerate(retrieved_knowledge, 1):
-            source = chunk.get("source", "Document")
+            source = chunk.get("source") or chunk.get("document_name", "Document")
             content = chunk.get("content", "").strip()
             chunk_texts.append(f"[Reference {i} - Source: {source}]\n{content}")
         

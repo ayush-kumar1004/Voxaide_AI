@@ -3,6 +3,8 @@ from typing import List, Dict, Any, Optional
 from app.providers.gemini_http import ProviderError, invoke, output_parts
 from app.providers.base import LLMProvider, LLMResponse, ToolCallRequest
 
+FLASH_LITE = "gemini-3.1-flash-lite"
+
 
 class GeminiProvider(LLMProvider):
     """
@@ -20,7 +22,9 @@ class GeminiProvider(LLMProvider):
         system_instruction: str = "",
         tools: Optional[List[Dict[str, Any]]] = None,
         history: Optional[List[Dict[str, str]]] = None,
-        temperature: float = 0.3
+        temperature: float = 0.3,
+        *,
+        low_latency: bool = False,
     ) -> LLMResponse:
         contents = [{"role": "user" if t.get("role") == "user" else "model",
                      "parts": [{"text": t.get("content", "")}]} for t in history or []]
@@ -30,12 +34,19 @@ class GeminiProvider(LLMProvider):
             payload["systemInstruction"] = {"parts": [{"text": system_instruction}]}
         if tools:
             payload["tools"] = [{"functionDeclarations": tools}]
+        configured_model = self.model_name.removeprefix("models/")
+        primary, fallback = ((FLASH_LITE, configured_model) if low_latency else (configured_model, FLASH_LITE))
+        if low_latency:
+            payload["generationConfig"]["thinkingConfig"] = {"thinkingLevel": "MINIMAL"}
         try:
-            result = invoke(self.api_key, self.model_name, "generateContent", payload)
+            result = invoke(self.api_key, primary, "generateContent", payload)
         except ProviderError as exc:
-            if exc.status not in (404, 429, 503) or self.model_name.endswith("3.1-flash-lite"):
+            if exc.status not in (404, 429, 503) or primary == fallback:
                 raise
-            result = invoke(self.api_key, "gemini-3.1-flash-lite", "generateContent", payload)
+            payload["generationConfig"] = {"temperature": temperature}
+            if low_latency and fallback in ("gemini-2.5-flash", "gemini-2.5-flash-lite"):
+                payload["generationConfig"]["thinkingConfig"] = {"thinkingBudget": 0}
+            result = invoke(self.api_key, fallback, "generateContent", payload)
         parts = output_parts(result)
         calls = [ToolCallRequest(name=fc["name"], arguments=fc.get("args", {}))
                  for part in parts if (fc := part.get("functionCall"))]

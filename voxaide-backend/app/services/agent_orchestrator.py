@@ -185,9 +185,20 @@ class AgentOrchestrator:
         # 6. Query Knowledge Base (RAG) with strict company_id isolation
         retrieval_started = monotonic()
         retrieval_failed = False
+        compact_evidence = (
+            voice_chunks if request.channel == "web_voice" and not models(tokens(query)) else ()
+        )
         try:
-            retrieved_knowledge = [voice_fact] if direct_quote else [] if booking else self.knowledge_svc.search(
-                company_id=request.company_id, query=query, top_k=6)
+            if direct_quote:
+                retrieved_knowledge = [voice_fact]
+            elif booking:
+                retrieved_knowledge = []
+            elif compact_evidence:
+                # These are all chunks from a bounded workspace. Sending them
+                # together avoids a network round trip just to rank them.
+                retrieved_knowledge = compact_evidence
+            else:
+                retrieved_knowledge = self.knowledge_svc.search(company_id=request.company_id, query=query, top_k=6)
         except Exception as exc:
             logger.warning("Knowledge lookup failed", company_id=request.company_id,
                            error_type=type(exc).__name__)
@@ -227,7 +238,9 @@ class AgentOrchestrator:
         if request.channel == "web_voice":
             system_prompt += (
                 "\nStart spoken replies with the direct answer. For simple questions, keep the answer and any "
-                "follow-up to one short sentence each unless the caller requests more detail."
+                "follow-up to one short sentence each unless the caller requests more detail. "
+                "Mirror the caller's language or Hindi-English mix when compatible with workspace preferences. "
+                "For a greeting or general request for help, briefly introduce yourself and ask what they need."
             )
 
         # 9. Invoke LLM Provider
@@ -250,12 +263,14 @@ class AgentOrchestrator:
             elif booking:
                 llm_response = LLMResponse(content="", tool_calls=[ToolCallRequest("book_appointment", booking)])
             else:
+                options = {"low_latency": True} if request.channel == "web_voice" and isinstance(self.llm, GeminiProvider) else {}
                 llm_response = self.llm.generate(
                     prompt=request.message,
                     system_instruction=system_prompt,
                     tools=tool_schemas if tool_schemas else None,
                     history=history,
-                    temperature=0.2
+                    temperature=0.2,
+                    **options,
                 )
             model_ms = round((monotonic() - generation_started) * 1000)
             reply_text = llm_response.content

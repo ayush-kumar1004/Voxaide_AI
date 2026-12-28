@@ -185,6 +185,38 @@ class KnowledgeService:
             logger.warning("Could not re-hydrate documents from Firestore", error=str(e))
         return False
 
+    def compact_voice_evidence(self, company_id):
+        """Read a small tenant corpus after idle without re-embedding it."""
+        indexed = self.vector_store.small_workspace_chunks(company_id)
+        if indexed is None:
+            return ()
+        db = get_firestore_client()
+        if db is None:
+            return indexed
+        # After idle the local index may contain only recently uploaded documents.
+        # Use the durable registry to decide whether the entire corpus fits.
+        records = (db.collection("documents").where("company_id", "==", company_id)
+                   .limit(5).get(timeout=2, retry=None))
+        if len(records) >= 5:
+            return ()
+        evidence = []
+        size = 0
+        for record in records:
+            data = record.to_dict()
+            if data.get("company_id") != company_id or data.get("status") != "indexed":
+                continue
+            payload = data.get("chunks_payload") or []
+            if len(payload) != data.get("chunk_count"):
+                return ()
+            for chunk in payload:
+                text = chunk["text"]
+                size += len(text)
+                if len(evidence) >= 4 or size > 6000:
+                    return ()
+                evidence.append({"content": text, "document_name": data.get("filename", "Document"),
+                                 "document_id": record.id, "chunk_id": chunk["id"]})
+        return evidence
+
     def search(
         self,
         company_id: str,
